@@ -99,6 +99,10 @@ curl http://localhost:8000/api/health
 | `anthropic` | *(empty = Anthropic default)* | Anthropic Claude |
 
 `LLM_MODEL` is the exact multimodal model name at that provider.
+Chosen setup for this app: OpenRouter with the free multimodal model
+`google/gemma-4-31b-it:free` (`LLM_PROVIDER=openai_compatible`,
+`LLM_BASE_URL=https://openrouter.ai/api/v1`). Free OpenRouter models have
+a daily request limit, so a busy day can return a rate-limit error.
 `LLM_API_KEY` stays on the server only — it is never sent to the browser.
 For a local server with no key check, put any value, for example `local`.
 
