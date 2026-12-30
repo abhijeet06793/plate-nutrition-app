@@ -1,1 +1,0 @@
-{"description":"A phone-first app that identifies food in a plate photo and suggests healthy meals from fridge ingredients.","engines":{"node":">=18"},"name":"plate-nutrition-app","private":true,"scripts":{"check":"node --check server.js && node --check public/app.js","start":"node server.js"},"type":"commonjs","version":"1.0.0"}
