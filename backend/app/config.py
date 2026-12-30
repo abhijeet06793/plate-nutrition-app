@@ -49,6 +49,13 @@ class Settings:
     llm_model: str = ""
     llm_api_key: str = ""
     llm_base_url: str = ""
+    # Postgres URL for cloud hosting (Neon free). Empty = local SQLite file.
+    database_url: str = ""
+    # Optional code that protects the public URL. Empty = no code needed
+    # (fine on your own computer, not fine on the public internet).
+    app_access_code: str = ""
+    # Safety limit: AI calls per hour from one internet address.
+    ai_rate_limit_per_hour: int = 30
     db_path: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "plate.db")
     max_image_bytes: int = 8 * 1024 * 1024  # 8 MB
     llm_timeout_seconds: float = 120.0
@@ -70,6 +77,18 @@ class Settings:
         return bool(self.provider and self.llm_model.strip() and self.llm_api_key.strip())
 
 
+def default_db_path() -> Path:
+    """Where the SQLite file lives when DATABASE_URL is not set.
+
+    On Google Cloud Run (it sets K_SERVICE) only /tmp is writable, and
+    it is temporary: history there is lost when the app restarts.
+    For real history on Cloud Run, set DATABASE_URL to Postgres.
+    """
+    if os.getenv("K_SERVICE"):
+        return Path("/tmp/plate.db")
+    return PROJECT_ROOT / "data" / "plate.db"
+
+
 def load_settings() -> Settings:
     db_path = os.getenv("DATABASE_PATH", "").strip()
     return Settings(
@@ -77,5 +96,7 @@ def load_settings() -> Settings:
         llm_model=os.getenv("LLM_MODEL", ""),
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_base_url=os.getenv("LLM_BASE_URL", ""),
-        db_path=Path(db_path) if db_path else PROJECT_ROOT / "data" / "plate.db",
+        database_url=os.getenv("DATABASE_URL", ""),
+        app_access_code=os.getenv("APP_ACCESS_CODE", ""),
+        db_path=Path(db_path) if db_path else default_db_path(),
     )

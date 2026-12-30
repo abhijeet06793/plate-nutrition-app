@@ -7,6 +7,9 @@ Then open http://localhost:8000
 
 from __future__ import annotations
 
+import hmac
+import time
+from collections import defaultdict, deque
 from datetime import date
 from pathlib import Path
 from typing import Optional
@@ -38,7 +41,9 @@ def create_app(
 ) -> FastAPI:
     """Build the app. Tests pass their own settings/provider here."""
     settings = settings or load_settings()
-    db.init_db(settings.db_path)
+    # Postgres when DATABASE_URL is set (cloud), SQLite file otherwise.
+    store = db.Database(settings.db_path, settings.database_url)
+    store.init()
 
     app = FastAPI(title="Plate Nutrition App", version="1.0.0")
     app.state.settings = settings
@@ -51,6 +56,51 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # ------------------------------------------------------- public safety
+    # The hosted URL is public, so two simple guards protect the LLM key:
+    # 1. Access code: if APP_ACCESS_CODE is set, every /api/* call except
+    #    /api/health must send it in the X-App-Access-Code header.
+    # 2. Rate limit: at most ai_rate_limit_per_hour AI calls per hour from
+    #    one internet address. Kept in memory; Cloud Run runs 1 instance.
+    ai_call_times: dict[str, deque] = defaultdict(deque)
+    AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals"}
+
+    def client_ip(request: Request) -> str:
+        # Cloud Run puts the real visitor address first in this header.
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
+    @app.middleware("http")
+    async def guard_public_url(request: Request, call_next):
+        path = request.url.path
+        if request.method != "OPTIONS" and path.startswith("/api/"):
+            access_code = settings.app_access_code.strip()
+            if access_code and path != "/api/health":
+                sent = request.headers.get("x-app-access-code", "")
+                # compare_digest checks safely, without leaking timing.
+                if not hmac.compare_digest(sent, access_code):
+                    return JSONResponse(
+                        status_code=401,
+                        content={"error": "Please enter the app access code."},
+                    )
+            if request.method == "POST" and path in AI_PATHS:
+                now = time.monotonic()
+                times = ai_call_times[client_ip(request)]
+                while times and now - times[0] > 3600:
+                    times.popleft()
+                if len(times) >= settings.ai_rate_limit_per_hour:
+                    return JSONResponse(
+                        status_code=429,
+                        content={
+                            "error": "Too many AI scans in one hour. "
+                            "Please wait some time and try again."
+                        },
+                    )
+                times.append(now)
+        return await call_next(request)
 
     @app.exception_handler(LLMNotConfigured)
     async def not_configured_handler(_: Request, exc: LLMNotConfigured):
@@ -124,8 +174,7 @@ def create_app(
             resolve_provider(), text, image_input
         )
         day = clean_local_date(local_date)
-        scan_id, created_at = db.insert_scan(
-            settings.db_path,
+        scan_id, created_at = store.insert_scan(
             kind="plate",
             local_date=day,
             title=result.title,
@@ -156,8 +205,7 @@ def create_app(
             resolve_provider(), text, image_input
         )
         day = clean_local_date(local_date)
-        scan_id, created_at = db.insert_scan(
-            settings.db_path,
+        scan_id, created_at = store.insert_scan(
             kind="fridge",
             local_date=day,
             title="Fridge meal ideas",
@@ -173,32 +221,32 @@ def create_app(
 
     @app.get("/api/history", response_model=list[HistoryItem])
     async def history(limit: int = Query(default=100, ge=1, le=500)):
-        return db.list_history(settings.db_path, limit=limit)
+        return store.list_history(limit=limit)
 
     @app.delete("/api/history/{scan_id}")
     async def delete_history(scan_id: int):
-        if not db.delete_scan(settings.db_path, scan_id):
+        if not store.delete_scan(scan_id):
             raise HTTPException(status_code=404, detail="This scan was not found.")
         return {"ok": True, "deleted": scan_id}
 
     @app.get("/api/goals", response_model=Goals)
     async def get_goals() -> Goals:
-        return Goals(**db.get_goals(settings.db_path))
+        return Goals(**store.get_goals())
 
     @app.put("/api/goals", response_model=Goals)
     async def put_goals(goals: Goals) -> Goals:
-        return Goals(**db.save_goals(settings.db_path, goals.calories, goals.protein))
+        return Goals(**store.save_goals(goals.calories, goals.protein))
 
     @app.get("/api/today", response_model=TodaySummary)
     async def today(local_date: Optional[str] = Query(default=None)):
         day = clean_local_date(local_date)
-        totals = db.today_totals(settings.db_path, day)
+        totals = store.today_totals(day)
         return TodaySummary(
             localDate=day,
             calories=totals["calories"],
             protein=totals["protein"],
             meals=totals["meals"],
-            goals=Goals(**db.get_goals(settings.db_path)),
+            goals=Goals(**store.get_goals()),
         )
 
     # ------------------------------------------------------------- Frontend

@@ -1,0 +1,40 @@
+# Google Cloud Build: build the Docker image and deploy to Cloud Run.
+#
+# Use this for continuous deploy from GitHub:
+#   Google Cloud Console -> Cloud Build -> Triggers -> Create trigger
+#   -> connect the GitHub repo -> config file: cloudbuild.yaml
+#
+# Secrets (LLM_API_KEY, DATABASE_URL, APP_ACCESS_CODE) are NOT in this
+# file. Set them once on the Cloud Run service (see README). This file
+# only updates the image and the free-quota size settings, so the
+# secrets already on the service stay as they are.
+
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - asia-south1-docker.pkg.dev/$PROJECT_ID/plate-nutrition-app/app:$SHORT_SHA
+      - .
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - asia-south1-docker.pkg.dev/$PROJECT_ID/plate-nutrition-app/app:$SHORT_SHA
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - plate-nutrition-app
+      - --image=asia-south1-docker.pkg.dev/$PROJECT_ID/plate-nutrition-app/app:$SHORT_SHA
+      - --region=asia-south1
+      - --allow-unauthenticated
+      - --min-instances=0
+      - --max-instances=1
+      - --cpu=1
+      - --memory=512Mi
+      - --concurrency=10
+      - --timeout=180
+
+images:
+  - asia-south1-docker.pkg.dev/$PROJECT_ID/plate-nutrition-app/app:$SHORT_SHA

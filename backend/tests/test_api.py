@@ -195,3 +195,49 @@ def test_missing_config_returns_503(tmp_path: Path):
     assert "not set up" in response.json()["error"]
     # Nothing fake was saved.
     assert unconfigured.get("/api/history").json() == []
+
+
+def make_client(tmp_path: Path, **overrides) -> TestClient:
+    settings = Settings(
+        llm_provider="openai_compatible",
+        llm_model="fake-model",
+        llm_api_key="test-secret-key",
+        db_path=tmp_path / "test.db",
+        **overrides,
+    )
+    return TestClient(create_app(settings=settings, provider=FakeProvider()))
+
+
+def test_access_code_protects_api_but_not_health(tmp_path: Path):
+    protected = make_client(tmp_path, app_access_code="my-secret-code")
+
+    # Health stays open so the host can check the app is alive.
+    assert protected.get("/api/health").status_code == 200
+    # No code and wrong code are both refused.
+    assert protected.get("/api/history").status_code == 401
+    wrong = protected.get(
+        "/api/history", headers={"X-App-Access-Code": "wrong-code"}
+    )
+    assert wrong.status_code == 401
+    assert "access code" in wrong.json()["error"]
+    # The right code works, also for AI calls.
+    headers = {"X-App-Access-Code": "my-secret-code"}
+    assert protected.get("/api/history", headers=headers).status_code == 200
+    created = protected.post(
+        "/api/analyze-plate", data={"description": "dal"}, headers=headers
+    )
+    assert created.status_code == 200
+
+
+def test_rate_limit_on_ai_endpoints(tmp_path: Path):
+    limited = make_client(tmp_path, ai_rate_limit_per_hour=2)
+
+    for _ in range(2):
+        ok = limited.post("/api/analyze-plate", data={"description": "dal"})
+        assert ok.status_code == 200
+    # Third AI call in the same hour is refused, with a simple message.
+    refused = limited.post("/api/fridge-meals", data={"ingredients": "eggs"})
+    assert refused.status_code == 429
+    assert "Too many" in refused.json()["error"]
+    # Non-AI calls are not limited.
+    assert limited.get("/api/history").status_code == 200
