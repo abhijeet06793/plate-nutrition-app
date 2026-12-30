@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14532d">
+  <title>Plate Nutrition App</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="app">
+    <header class="hero">
+      <div>
+        <p class="eyebrow">Eat well, in simple words</p>
+        <h1>Plate Nutrition</h1>
+        <p>Scan your plate. Know your food. Make one better choice.</p>
+      </div>
+      <div class="hero-mark" aria-hidden="true">🥗</div>
+    </header>
+
+    <section id="view-scan" class="view active" aria-labelledby="scan-heading">
+      <div class="card">
+        <h2 id="scan-heading">Scan your plate</h2>
+        <p class="muted">Take a photo, choose a photo, or write what you ate.</p>
+
+        <label class="photo-box" for="plate-photo">
+          <input id="plate-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+          <img id="plate-preview" alt="Your plate photo preview" hidden>
+          <span id="plate-photo-label"><strong>📷 Add plate photo</strong><small>Tap to use your camera or photos</small></span>
+        </label>
+        <button id="remove-plate-photo" class="text-button" type="button" hidden>Remove photo</button>
+
+        <label class="field-label" for="plate-text">Or write your meal</label>
+        <textarea id="plate-text" rows="3" placeholder="Example: 2 roti, dal, sabzi and salad"></textarea>
+
+        <button id="analyze-plate" class="primary-button" type="button">Check my plate</button>
+        <p id="scan-status" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div id="plate-result"></div>
+    </section>
+
+    <section id="view-fridge" class="view" aria-labelledby="fridge-heading">
+      <div class="card">
+        <h2 id="fridge-heading">What can I cook?</h2>
+        <p class="muted">Add a fridge photo, tap ingredients, or write them.</p>
+
+        <label class="photo-box" for="fridge-photo">
+          <input id="fridge-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
+          <img id="fridge-preview" alt="Your fridge photo preview" hidden>
+          <span id="fridge-photo-label"><strong>📷 Add fridge photo</strong><small>Tap to use your camera or photos</small></span>
+        </label>
+        <button id="remove-fridge-photo" class="text-button" type="button" hidden>Remove photo</button>
+
+        <p class="field-label">Tap ingredients you have</p>
+        <div id="ingredient-chips" class="chips"></div>
+
+        <label class="field-label" for="fridge-text">Or write ingredients</label>
+        <textarea id="fridge-text" rows="3" placeholder="Example: eggs, spinach, paneer, tomato"></textarea>
+
+        <button id="get-fridge-meals" class="primary-button" type="button">Give me 3 healthy meals</button>
+        <p id="fridge-status" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div id="fridge-result"></div>
+    </section>
+
+    <section id="view-history" class="view" aria-labelledby="history-heading">
+      <div class="card">
+        <h2 id="history-heading">Today</h2>
+        <div class="today-grid">
+          <div><strong id="today-calories">0</strong><span>calories</span></div>
+          <div><strong id="today-protein">0g</strong><span>protein</span></div>
+          <div><strong id="today-meals">0</strong><span>meals</span></div>
+        </div>
+        <div class="progress-block">
+          <div class="progress-label"><span>Calories goal</span><span id="calorie-progress-text"></span></div>
+          <div class="progress"><span id="calorie-progress"></span></div>
+          <div class="progress-label"><span>Protein goal</span><span id="protein-progress-text"></span></div>
+          <div class="progress protein"><span id="protein-progress"></span></div>
+        </div>
+
+        <div class="goal-grid">
+          <label>Daily calories
+            <input id="calorie-goal" type="number" min="500" max="10000" step="50" inputmode="numeric">
+          </label>
+          <label>Daily protein (g)
+            <input id="protein-goal" type="number" min="10" max="500" step="5" inputmode="numeric">
+          </label>
+        </div>
+        <button id="save-goals" class="secondary-button" type="button">Save goals</button>
+        <p id="goal-status" class="status" role="status" aria-live="polite"></p>
+      </div>
+
+      <h2 class="section-heading">History</h2>
+      <div id="history-list"></div>
+    </section>
+
+    <p class="disclaimer">Nutrition numbers from a photo or words are a close guess. They are not a medical report.</p>
+  </main>
+
+  <nav class="tab-bar" aria-label="App sections">
+    <button type="button" class="tab active" data-view="scan"><span>📷</span>Scan Plate</button>
+    <button type="button" class="tab" data-view="fridge"><span>🥦</span>Fridge</button>
+    <button type="button" class="tab" data-view="history"><span>🕘</span>History</button>
+  </nav>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
