@@ -1,0 +1,25 @@
+# Render Blueprint for the Plate Nutrition App.
+# Deploy: Render Dashboard -> New -> Blueprint -> select this GitHub repo.
+# Set the LLM values in the Render Dashboard (Environment tab).
+# Never put a real API key in this file.
+
+services:
+  - type: web
+    name: plate-nutrition-app
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # One of: openai_compatible | gemini | anthropic
+      - key: LLM_PROVIDER
+        sync: false
+      # The multimodal model name, exactly as the provider calls it.
+      - key: LLM_MODEL
+        sync: false
+      # Secret. Set this only in the Render Dashboard.
+      - key: LLM_API_KEY
+        sync: false
+      # Optional. Leave empty for the provider's normal address.
+      - key: LLM_BASE_URL
+        sync: false
