@@ -1,19 +1,32 @@
 'use strict';
 
-const HISTORY_KEY = 'plateNutritionHistoryV1';
-const GOALS_KEY = 'plateNutritionGoalsV1';
+/*
+  Plate Nutrition App - frontend (the part you see on the phone).
+
+  This file only does 3 jobs:
+  1. Show the screens (Scan Plate / Fridge / History).
+  2. Send the photo or words to the Python backend (/api/...).
+  3. Show the answer that comes back.
+
+  All real work (AI model call, saving history, goals) happens in the
+  Python backend. Nothing is saved in the browser.
+*/
+
 const COMMON_INGREDIENTS = [
   'Eggs', 'Paneer', 'Chicken', 'Dal', 'Rice', 'Roti', 'Spinach', 'Tomato',
   'Onion', 'Potato', 'Carrot', 'Peas', 'Curd', 'Milk', 'Oats', 'Beans',
 ];
 
+// Files the user picked, waiting to be sent to the backend.
 const state = {
-  plateImage: '',
-  fridgeImage: '',
+  plateFile: null,
+  fridgeFile: null,
   selectedIngredients: new Set(),
 };
 
 const $ = (selector) => document.querySelector(selector);
+
+// ---------------------------------------------------------------- helpers
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -29,44 +42,13 @@ function formatNumber(value) {
   return Number.isInteger(number) ? String(number) : number.toFixed(1);
 }
 
+// Today's date on this phone, like "2026-12-30". Sent to the backend so
+// "Today" totals use the user's day, not the server's day.
 function localDateKey(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-function readJson(key, fallback) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key));
-    return value ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function getHistory() {
-  const history = readJson(HISTORY_KEY, []);
-  return Array.isArray(history) ? history : [];
-}
-
-function saveHistory(history) {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 100)));
-  } catch {
-    // A large photo can fill local storage. Keep the newest results without
-    // photos rather than losing the whole history.
-    const withoutPhotos = history.slice(0, 100).map((item) => ({ ...item, imageDataUrl: '' }));
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(withoutPhotos));
-  }
-}
-
-function getGoals() {
-  const goals = readJson(GOALS_KEY, {});
-  return {
-    calories: Math.max(500, Number(goals.calories) || 2000),
-    protein: Math.max(10, Number(goals.protein) || 80),
-  };
 }
 
 function setStatus(selector, message, isError = false) {
@@ -75,73 +57,45 @@ function setStatus(selector, message, isError = false) {
   element.classList.toggle('error', isError);
 }
 
-async function postJson(url, data) {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
+// One place that talks to the Python backend and turns errors into
+// simple-English messages for the user.
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.error || 'Something went wrong. Please try again.');
+    let message = payload.error || payload.detail || 'Something went wrong. Please try again.';
+    if (Array.isArray(message)) message = message[0]?.msg || 'Please check your input and try again.';
+    throw new Error(message);
   }
   return payload;
 }
 
-function readFileAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('This photo could not be read. Please try another photo.'));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function prepareImage(file) {
-  if (!file) return '';
-  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-    throw new Error('Please use a JPG, PNG, or WebP photo.');
-  }
-
-  const original = await readFileAsDataUrl(file);
-  const image = new Image();
-  await new Promise((resolve, reject) => {
-    image.onload = resolve;
-    image.onerror = () => reject(new Error('This photo could not be opened. Please try another photo.'));
-    image.src = original;
-  });
-
-  const maxSide = 1280;
-  const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
-  if (scale === 1 && file.size < 2_500_000) return original;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.85);
-}
+// ------------------------------------------------------------- photo input
 
 function setupPhoto({ input, preview, label, removeButton, stateKey, status }) {
-  input.addEventListener('change', async () => {
+  input.addEventListener('change', () => {
     const file = input.files?.[0];
     if (!file) return;
-    try {
-      setStatus(status, 'Preparing your photo…');
-      state[stateKey] = await prepareImage(file);
-      preview.src = state[stateKey];
-      preview.hidden = false;
-      label.hidden = true;
-      removeButton.hidden = false;
-      setStatus(status, 'Photo is ready.');
-    } catch (error) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       input.value = '';
-      setStatus(status, error.message, true);
+      setStatus(status, 'Please use a JPG, PNG, or WebP photo.', true);
+      return;
     }
+    if (file.size > 8 * 1024 * 1024) {
+      input.value = '';
+      setStatus(status, 'This photo is too big. Please use a photo under 8 MB.', true);
+      return;
+    }
+    state[stateKey] = file;
+    preview.src = URL.createObjectURL(file); // preview only, not saved here
+    preview.hidden = false;
+    label.hidden = true;
+    removeButton.hidden = false;
+    setStatus(status, 'Photo is ready.');
   });
 
   removeButton.addEventListener('click', () => {
-    state[stateKey] = '';
+    state[stateKey] = null;
     input.value = '';
     preview.removeAttribute('src');
     preview.hidden = true;
@@ -150,6 +104,8 @@ function setupPhoto({ input, preview, label, removeButton, stateKey, status }) {
     setStatus(status, '');
   });
 }
+
+// ---------------------------------------------------------- result display
 
 function listHtml(items, ordered = false) {
   if (!items?.length) return '';
@@ -219,39 +175,31 @@ function fridgeResultHtml(result) {
     ${meals}`;
 }
 
-function addToHistory(kind, result, imageDataUrl) {
-  const item = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    kind,
-    localDate: localDateKey(),
-    createdAt: new Date().toISOString(),
-    imageDataUrl: imageDataUrl || '',
-    result,
-  };
-  saveHistory([item, ...getHistory()]);
-  renderHistory();
-}
+// ------------------------------------------------------------ backend calls
 
 async function analyzePlate() {
   const button = $('#analyze-plate');
   const description = $('#plate-text').value.trim();
-  if (!state.plateImage && !description) {
+  if (!state.plateFile && !description) {
     setStatus('#scan-status', 'Please add a plate photo or write what you ate.', true);
     return;
   }
+
+  // FormData sends the photo file + words to the Python backend together.
+  const form = new FormData();
+  if (state.plateFile) form.append('image', state.plateFile);
+  if (description) form.append('description', description);
+  form.append('local_date', localDateKey());
 
   button.disabled = true;
   button.textContent = 'Checking your plate…';
   setStatus('#scan-status', 'The AI is looking at your plate. This can take a little time.');
   try {
-    const result = await postJson('/api/analyze-plate', {
-      imageDataUrl: state.plateImage || undefined,
-      description: description || undefined,
-    });
+    const result = await api('/api/analyze-plate', { method: 'POST', body: form });
     $('#plate-result').innerHTML = plateResultHtml(result);
-    if (result.isFood) addToHistory('plate', result, state.plateImage);
     setStatus('#scan-status', 'Done. Your result is saved in History.');
     $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    loadHistory(); // refresh Today + History from the backend
   } catch (error) {
     setStatus('#scan-status', error.message, true);
   } finally {
@@ -264,23 +212,25 @@ async function getFridgeMeals() {
   const button = $('#get-fridge-meals');
   const typed = $('#fridge-text').value.trim();
   const ingredients = [...state.selectedIngredients, typed].filter(Boolean).join(', ');
-  if (!state.fridgeImage && !ingredients) {
+  if (!state.fridgeFile && !ingredients) {
     setStatus('#fridge-status', 'Please add a fridge photo or write your ingredients.', true);
     return;
   }
+
+  const form = new FormData();
+  if (state.fridgeFile) form.append('image', state.fridgeFile);
+  if (ingredients) form.append('ingredients', ingredients);
+  form.append('local_date', localDateKey());
 
   button.disabled = true;
   button.textContent = 'Finding healthy meals…';
   setStatus('#fridge-status', 'The AI is checking your ingredients. This can take a little time.');
   try {
-    const result = await postJson('/api/fridge-meals', {
-      imageDataUrl: state.fridgeImage || undefined,
-      ingredients: ingredients || undefined,
-    });
+    const result = await api('/api/fridge-meals', { method: 'POST', body: form });
     $('#fridge-result').innerHTML = fridgeResultHtml(result);
-    addToHistory('fridge', result, state.fridgeImage);
     setStatus('#fridge-status', 'Done. Your meal ideas are saved in History.');
     $('#fridge-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    loadHistory();
   } catch (error) {
     setStatus('#fridge-status', error.message, true);
   } finally {
@@ -288,6 +238,9 @@ async function getFridgeMeals() {
     button.textContent = 'Give me 3 healthy meals';
   }
 }
+
+// ------------------------------------------------------- history and goals
+// History, Today totals and goals all come from the Python backend.
 
 function historyItemHtml(item) {
   const date = new Date(item.createdAt);
@@ -316,34 +269,73 @@ function historyItemHtml(item) {
     </article>`;
 }
 
-function renderHistory() {
-  const history = getHistory();
-  const goals = getGoals();
-  const todayPlates = history.filter((item) => item.kind === 'plate' && item.localDate === localDateKey());
-  const calories = todayPlates.reduce((sum, item) => sum + (Number(item.result.calories) || 0), 0);
-  const protein = todayPlates.reduce((sum, item) => sum + (Number(item.result.protein) || 0), 0);
+async function loadHistory() {
+  try {
+    const [history, today] = await Promise.all([
+      api('/api/history'),
+      api(`/api/today?local_date=${localDateKey()}`),
+    ]);
 
-  $('#today-calories').textContent = formatNumber(calories);
-  $('#today-protein').textContent = `${formatNumber(protein)}g`;
-  $('#today-meals').textContent = String(todayPlates.length);
-  $('#calorie-goal').value = goals.calories;
-  $('#protein-goal').value = goals.protein;
-  $('#calorie-progress').style.width = `${Math.min(100, (calories / goals.calories) * 100)}%`;
-  $('#protein-progress').style.width = `${Math.min(100, (protein / goals.protein) * 100)}%`;
-  $('#calorie-progress-text').textContent = `${formatNumber(calories)} / ${formatNumber(goals.calories)}`;
-  $('#protein-progress-text').textContent = `${formatNumber(protein)}g / ${formatNumber(goals.protein)}g`;
+    $('#today-calories').textContent = formatNumber(today.calories);
+    $('#today-protein').textContent = `${formatNumber(today.protein)}g`;
+    $('#today-meals').textContent = String(today.meals);
+    $('#calorie-goal').value = today.goals.calories;
+    $('#protein-goal').value = today.goals.protein;
+    $('#calorie-progress').style.width = `${Math.min(100, (today.calories / today.goals.calories) * 100)}%`;
+    $('#protein-progress').style.width = `${Math.min(100, (today.protein / today.goals.protein) * 100)}%`;
+    $('#calorie-progress-text').textContent = `${formatNumber(today.calories)} / ${formatNumber(today.goals.calories)}`;
+    $('#protein-progress-text').textContent = `${formatNumber(today.protein)}g / ${formatNumber(today.goals.protein)}g`;
 
-  $('#history-list').innerHTML = history.length
-    ? history.map(historyItemHtml).join('')
-    : '<div class="card empty"><h3>No scans yet</h3><p>Your first real plate or fridge scan will come here.</p></div>';
+    $('#history-list').innerHTML = history.length
+      ? history.map(historyItemHtml).join('')
+      : '<div class="card empty"><h3>No scans yet</h3><p>Your first real plate or fridge scan will come here.</p></div>';
 
-  document.querySelectorAll('[data-delete]').forEach((button) => {
-    button.addEventListener('click', () => {
-      saveHistory(getHistory().filter((item) => item.id !== button.dataset.delete));
-      renderHistory();
+    document.querySelectorAll('[data-delete]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        await api(`/api/history/${button.dataset.delete}`, { method: 'DELETE' });
+        loadHistory();
+      });
     });
-  });
+  } catch (error) {
+    $('#history-list').innerHTML =
+      `<div class="card empty"><h3>History could not load</h3><p>${escapeHtml(error.message)}</p></div>`;
+  }
 }
+
+async function saveGoals() {
+  const calories = Number($('#calorie-goal').value);
+  const protein = Number($('#protein-goal').value);
+  if (!Number.isFinite(calories) || calories < 500 || !Number.isFinite(protein) || protein < 10) {
+    setStatus('#goal-status', 'Please write a daily goal of at least 500 calories and 10g protein.', true);
+    return;
+  }
+  try {
+    await api('/api/goals', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ calories, protein }),
+    });
+    setStatus('#goal-status', 'Goals saved.');
+    loadHistory();
+  } catch (error) {
+    setStatus('#goal-status', error.message, true);
+  }
+}
+
+// Shows whether the AI model is set up on the backend (never the key).
+async function loadModelStatus() {
+  const element = $('#model-status');
+  try {
+    const health = await api('/api/health');
+    element.textContent = health.configured
+      ? `AI model ready: ${health.model || 'configured'}`
+      : 'AI model is not set up yet. Add it in the .env file.';
+  } catch {
+    element.textContent = 'Backend is not reachable.';
+  }
+}
+
+// ------------------------------------------------------------------- setup
 
 function setupTabs() {
   document.querySelectorAll('.tab').forEach((tab) => {
@@ -377,7 +369,7 @@ setupPhoto({
   preview: $('#plate-preview'),
   label: $('#plate-photo-label'),
   removeButton: $('#remove-plate-photo'),
-  stateKey: 'plateImage',
+  stateKey: 'plateFile',
   status: '#scan-status',
 });
 setupPhoto({
@@ -385,22 +377,13 @@ setupPhoto({
   preview: $('#fridge-preview'),
   label: $('#fridge-photo-label'),
   removeButton: $('#remove-fridge-photo'),
-  stateKey: 'fridgeImage',
+  stateKey: 'fridgeFile',
   status: '#fridge-status',
 });
 
 $('#analyze-plate').addEventListener('click', analyzePlate);
 $('#get-fridge-meals').addEventListener('click', getFridgeMeals);
-$('#save-goals').addEventListener('click', () => {
-  const calories = Number($('#calorie-goal').value);
-  const protein = Number($('#protein-goal').value);
-  if (!Number.isFinite(calories) || calories < 500 || !Number.isFinite(protein) || protein < 10) {
-    setStatus('#goal-status', 'Please write a daily goal of at least 500 calories and 10g protein.', true);
-    return;
-  }
-  localStorage.setItem(GOALS_KEY, JSON.stringify({ calories, protein }));
-  renderHistory();
-  setStatus('#goal-status', 'Goals saved on this phone or browser.');
-});
+$('#save-goals').addEventListener('click', saveGoals);
 
-renderHistory();
+loadModelStatus();
+loadHistory();

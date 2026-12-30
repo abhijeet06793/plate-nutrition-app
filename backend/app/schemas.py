@@ -1,0 +1,114 @@
+"""Data shapes for the API.
+
+The LLM must return JSON in exactly these shapes. Pydantic checks every
+field before anything is saved or shown, so a bad model reply can never
+reach the user as a result.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class FoodItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    portion: str = ""
+    note: str = ""
+    calories: float = Field(ge=0)
+    protein: float = Field(ge=0)
+
+
+class Swap(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    instead: str
+    tryThis: str
+    why: str = ""
+
+
+class PlateResult(BaseModel):
+    """Structured result of analysing one plate (photo and/or words)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    isFood: bool = True
+    title: str
+    verdict: str = ""
+    score: float = Field(ge=0, le=100)
+    calories: float = Field(ge=0)
+    protein: float = Field(ge=0)
+    carbs: float = Field(ge=0)
+    fat: float = Field(ge=0)
+    fibre: float = Field(ge=0)
+    sugar: float = Field(ge=0)
+    foods: list[FoodItem] = []
+    goodPoints: list[str] = []
+    tips: list[str] = []
+    swaps: list[Swap] = []
+
+
+class MealIdea(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    whyGood: str = ""
+    timeMinutes: float = Field(ge=0)
+    calories: float = Field(ge=0)
+    protein: float = Field(ge=0)
+    ingredientsUsed: list[str] = []
+    steps: list[str] = []
+
+
+class FridgeResult(BaseModel):
+    """Structured result of fridge ingredients -> healthy meal ideas."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    ingredientsFound: list[str] = []
+    note: str = ""
+    meals: list[MealIdea] = []
+
+
+class SavedPlateResult(PlateResult):
+    id: int
+    localDate: str
+    createdAt: str
+
+
+class SavedFridgeResult(FridgeResult):
+    id: int
+    localDate: str
+    createdAt: str
+
+
+class HistoryItem(BaseModel):
+    id: int
+    kind: str  # "plate" or "fridge"
+    localDate: str
+    createdAt: str
+    imageDataUrl: Optional[str] = None
+    result: dict
+
+
+class Goals(BaseModel):
+    calories: float = Field(ge=500, le=10000)
+    protein: float = Field(ge=10, le=500)
+
+
+class TodaySummary(BaseModel):
+    localDate: str
+    calories: float
+    protein: float
+    meals: int
+    goals: Goals
+
+
+class HealthResponse(BaseModel):
+    ok: bool = True
+    configured: bool
+    provider: Optional[str] = None
+    model: Optional[str] = None

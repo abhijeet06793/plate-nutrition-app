@@ -202,3 +202,14 @@ summary { cursor: pointer; font-weight: 800; color: var(--green-900); }
   .score-row { align-items: flex-start; }
   .goal-grid { grid-template-columns: 1fr; }
 }
+
+/* Small line in the header: is the AI model set up on the backend? */
+.model-status {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 0.8rem;
+  font-weight: 600;
+}

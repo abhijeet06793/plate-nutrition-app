@@ -1,0 +1,212 @@
+"""FastAPI app: JSON API + the phone-first frontend, served together.
+
+Run from the project root:
+    uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+Then open http://localhost:8000
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import db, services
+from .config import PROJECT_ROOT, Settings, load_settings
+from .llm import ImageInput, LLMError, LLMNotConfigured, LLMProvider, get_provider
+from .schemas import (
+    Goals,
+    HealthResponse,
+    HistoryItem,
+    SavedFridgeResult,
+    SavedPlateResult,
+    TodaySummary,
+)
+
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+PUBLIC_DIR = PROJECT_ROOT / "public"
+
+
+def create_app(
+    settings: Optional[Settings] = None,
+    provider: Optional[LLMProvider] = None,
+) -> FastAPI:
+    """Build the app. Tests pass their own settings/provider here."""
+    settings = settings or load_settings()
+    db.init_db(settings.db_path)
+
+    app = FastAPI(title="Plate Nutrition App", version="1.0.0")
+    app.state.settings = settings
+    app.state.provider_override = provider
+
+    # Same-origin in normal use; CORS open so a future native app can call it.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(LLMNotConfigured)
+    async def not_configured_handler(_: Request, exc: LLMNotConfigured):
+        return JSONResponse(status_code=503, content={"error": str(exc)})
+
+    @app.exception_handler(LLMError)
+    async def llm_error_handler(_: Request, exc: LLMError):
+        return JSONResponse(
+            status_code=exc.status_code, content={"error": exc.message}
+        )
+
+    def resolve_provider() -> LLMProvider:
+        if app.state.provider_override is not None:
+            return app.state.provider_override
+        return get_provider(settings)  # raises LLMNotConfigured -> 503
+
+    async def read_image(upload: Optional[UploadFile]) -> Optional[ImageInput]:
+        if upload is None or not upload.filename:
+            return None
+        if upload.content_type not in ALLOWED_IMAGE_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail="Please use a JPG, PNG, or WebP photo.",
+            )
+        data = await upload.read()
+        if not data:
+            raise HTTPException(status_code=422, detail="This photo is empty.")
+        if len(data) > settings.max_image_bytes:
+            raise HTTPException(
+                status_code=422,
+                detail="This photo is too big. Please use a photo under 8 MB.",
+            )
+        return ImageInput(data=data, mime_type=upload.content_type)
+
+    def clean_local_date(value: Optional[str]) -> str:
+        if value:
+            try:
+                return date.fromisoformat(value).isoformat()
+            except ValueError:
+                raise HTTPException(
+                    status_code=422, detail="local_date must look like 2026-12-30."
+                )
+        return date.today().isoformat()
+
+    # ------------------------------------------------------------------ API
+
+    @app.get("/api/health", response_model=HealthResponse)
+    async def health() -> HealthResponse:
+        # Provider/model names only. The API key is never returned.
+        return HealthResponse(
+            configured=settings.is_configured
+            or app.state.provider_override is not None,
+            provider=settings.provider or None,
+            model=settings.llm_model.strip() or None,
+        )
+
+    @app.post("/api/analyze-plate", response_model=SavedPlateResult)
+    async def analyze_plate(
+        image: Optional[UploadFile] = File(default=None),
+        description: Optional[str] = Form(default=None),
+        local_date: Optional[str] = Form(default=None),
+    ) -> SavedPlateResult:
+        image_input = await read_image(image)
+        text = (description or "").strip() or None
+        if image_input is None and text is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Please add a plate photo or write what you ate.",
+            )
+        result = await services.analyze_plate(
+            resolve_provider(), text, image_input
+        )
+        day = clean_local_date(local_date)
+        scan_id, created_at = db.insert_scan(
+            settings.db_path,
+            kind="plate",
+            local_date=day,
+            title=result.title,
+            calories=result.calories if result.isFood else 0,
+            protein=result.protein if result.isFood else 0,
+            score=result.score,
+            image_data_url=image_input.data_url if image_input else None,
+            result=result.model_dump(),
+        )
+        return SavedPlateResult(
+            **result.model_dump(), id=scan_id, localDate=day, createdAt=created_at
+        )
+
+    @app.post("/api/fridge-meals", response_model=SavedFridgeResult)
+    async def fridge_meals(
+        image: Optional[UploadFile] = File(default=None),
+        ingredients: Optional[str] = Form(default=None),
+        local_date: Optional[str] = Form(default=None),
+    ) -> SavedFridgeResult:
+        image_input = await read_image(image)
+        text = (ingredients or "").strip() or None
+        if image_input is None and text is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Please add a fridge photo or write your ingredients.",
+            )
+        result = await services.fridge_meals(
+            resolve_provider(), text, image_input
+        )
+        day = clean_local_date(local_date)
+        scan_id, created_at = db.insert_scan(
+            settings.db_path,
+            kind="fridge",
+            local_date=day,
+            title="Fridge meal ideas",
+            calories=0,
+            protein=0,
+            score=None,
+            image_data_url=image_input.data_url if image_input else None,
+            result=result.model_dump(),
+        )
+        return SavedFridgeResult(
+            **result.model_dump(), id=scan_id, localDate=day, createdAt=created_at
+        )
+
+    @app.get("/api/history", response_model=list[HistoryItem])
+    async def history(limit: int = Query(default=100, ge=1, le=500)):
+        return db.list_history(settings.db_path, limit=limit)
+
+    @app.delete("/api/history/{scan_id}")
+    async def delete_history(scan_id: int):
+        if not db.delete_scan(settings.db_path, scan_id):
+            raise HTTPException(status_code=404, detail="This scan was not found.")
+        return {"ok": True, "deleted": scan_id}
+
+    @app.get("/api/goals", response_model=Goals)
+    async def get_goals() -> Goals:
+        return Goals(**db.get_goals(settings.db_path))
+
+    @app.put("/api/goals", response_model=Goals)
+    async def put_goals(goals: Goals) -> Goals:
+        return Goals(**db.save_goals(settings.db_path, goals.calories, goals.protein))
+
+    @app.get("/api/today", response_model=TodaySummary)
+    async def today(local_date: Optional[str] = Query(default=None)):
+        day = clean_local_date(local_date)
+        totals = db.today_totals(settings.db_path, day)
+        return TodaySummary(
+            localDate=day,
+            calories=totals["calories"],
+            protein=totals["protein"],
+            meals=totals["meals"],
+            goals=Goals(**db.get_goals(settings.db_path)),
+        )
+
+    # ------------------------------------------------------------- Frontend
+    # Mounted last, so /api/* routes above always win.
+    if PUBLIC_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=PUBLIC_DIR, html=True), name="frontend")
+
+    return app
+
+
+app = create_app()

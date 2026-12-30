@@ -1,178 +1,147 @@
 # Plate Nutrition App 🥗
 
-A beautiful, phone-first web app in simple English.
+A real end-to-end app. Take a photo of your plate (or write what you ate)
+and a multimodal LLM identifies the foods and returns nutrition details, a
+health score, good points, simple action tips, and healthier swaps. Add a
+fridge photo or ingredients and it suggests 3 healthy meals with easy steps.
+Every result is saved in history, with today's calories/protein and goals.
 
-Take a photo of your plate. The app finds the foods and shows nutrition details, a health score, good points, simple action tips, and healthier swaps.
+**Backend: Python (FastAPI). Frontend: phone-first web UI in simple English.**
+The LLM provider and model are **not** hard-coded — you choose them later
+in `.env`. Until then the app runs, but AI calls return a clear
+"model is not set up yet" error. There are no dummy or fake results anywhere.
 
-You can also add a fridge photo or write your ingredients. The app then gives 3 healthy meals you can make, with time, calories, protein, and easy steps.
+## How it works
 
-## Important: two versions
+```
+Phone / browser (public/)
+  │  photo file + words  (multipart form)
+  ▼
+FastAPI backend (backend/app/main.py)
+  │  validates image type/size, builds the prompt (prompts.py)
+  ▼
+LLM provider layer (backend/app/llm/)
+  │  openai_compatible | gemini | anthropic   (chosen in .env)
+  ▼
+Multimodal LLM  ──►  JSON answer
+  │
+  ▼
+Pydantic validation (schemas.py)  ── invalid? one repair retry, then error
+  │
+  ▼
+SQLite history (db.py)  ──►  structured result back to the phone
+```
 
-There are two versions of this project:
+## Folder map
 
-1. **Muse space version:** This version runs inside Muse. It uses Muse's built-in multimodal model. Multimodal means the model can read both words and photos.
-2. **This GitHub copy:** This is a standalone copy. Standalone means it can run outside Muse. It does **not** use Muse's built-in model. To run it, you must add the API key and name of your chosen advanced multimodal model.
+```
+backend/
+  app/
+    main.py          FastAPI app: API endpoints + serves the frontend
+    config.py        Settings from .env (provider, model, key, base URL)
+    schemas.py       Pydantic shapes the LLM answer must match
+    prompts.py       System/user prompts (simple English, JSON only)
+    services.py      Prompt -> LLM -> validated result (+1 repair retry)
+    db.py            SQLite: scans history + daily goals (stdlib only)
+    llm/
+      base.py                Provider interface + error types
+      openai_compatible.py   OpenAI / OpenRouter / Groq / Together / vLLM / Ollama
+      gemini.py              Google Gemini
+      anthropic.py           Anthropic Claude
+      factory.py             Picks the provider from .env
+  tests/
+    test_api.py      API tests (fake provider exists ONLY in tests)
+public/
+  index.html         Screens: Scan Plate / Fridge / History
+  styles.css         Phone-first styling
+  app.js             Sends photo/words to the Python API, shows answers
+requirements.txt     Python dependencies
+Dockerfile           One-container run
+.env.example         Model config template (no secrets)
+```
 
-Abhijeet will choose the advanced multimodal model later. Until the model is set up, this GitHub copy will show a clear error. It will never show fake nutrition results.
-
-## Features
-
-### Scan Plate
-
-- Take a plate photo with the phone camera.
-- Choose a plate photo from the phone.
-- Or write what you ate.
-- See foods and estimated portions.
-- See calories, protein, carbs, fat, fibre, and sugar.
-- See a health score out of 100.
-- See good points.
-- See 3 simple action tips.
-- See healthier food swaps.
-
-### Fridge
-
-- Take a fridge photo.
-- Choose a fridge photo.
-- Tap common ingredients.
-- Or write your ingredients.
-- Get 3 healthy meal ideas.
-- See cooking time, calories, and protein.
-- Follow easy cooking steps.
-
-### History
-
-- Plate and fridge results save in the browser on the same phone or computer.
-- See today's calories, protein, and meal count.
-- Change your daily calorie and protein goals.
-- Open old results.
-- Delete old results.
-- The app starts empty. There is no dummy data.
-
-## What you need
-
-- Node.js 18 or newer.
-- An API key for an OpenAI-compatible multimodal chat model.
-- The model name.
-- The model provider's base URL, if it is not OpenAI.
-
-OpenAI-compatible means the provider uses the same basic API style as OpenAI's chat completions API. The model must support image input for photo scans.
-
-## Run the app
-
-Open a terminal in this project folder.
-
-Copy the example settings file:
+## Run it locally
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
 cp .env.example .env
+# Edit .env: set LLM_PROVIDER, LLM_MODEL, LLM_API_KEY (see table below)
+
+uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Open `.env` and add your own values:
+Open http://localhost:8000 — on your phone, use your computer's local IP,
+for example `http://192.168.1.10:8000`, on the same Wi-Fi.
 
-```env
-MODEL_API_KEY=your_api_key_here
-MODEL_NAME=your_model_name_here
-MODEL_BASE_URL=https://api.openai.com/v1
-PORT=3000
-```
-
-Then start the app:
+Check the setup (never shows the key):
 
 ```bash
-npm start
+curl http://localhost:8000/api/health
+# {"ok":true,"configured":true,"provider":"openai_compatible","model":"..."}
 ```
 
-Open this address in your browser:
+## Choose the model (.env)
 
-```text
-http://127.0.0.1:3000
-```
+| Provider (`LLM_PROVIDER`) | `LLM_BASE_URL` | Notes |
+|---|---|---|
+| `openai_compatible` | `https://api.openai.com/v1` | OpenAI. Also the default if left empty. |
+| `openai_compatible` | `https://openrouter.ai/api/v1` | OpenRouter |
+| `openai_compatible` | `https://api.groq.com/openai/v1` | Groq |
+| `openai_compatible` | `https://api.together.xyz/v1` | Together |
+| `openai_compatible` | `http://localhost:8000/v1` | Local vLLM |
+| `openai_compatible` | `http://localhost:11434/v1` | Ollama (OpenAI-compatible endpoint) |
+| `gemini` | *(empty = Google default)* | Google Gemini |
+| `anthropic` | *(empty = Anthropic default)* | Anthropic Claude |
 
-There are no packages to install. The server uses only Node.js built-in tools.
-
-## Model settings
-
-| Setting | Meaning |
-| --- | --- |
-| `MODEL_API_KEY` | Your secret API key. Keep it only in `.env` on the server. |
-| `MODEL_NAME` | The exact model name from your provider. |
-| `MODEL_BASE_URL` | The provider API base URL. The server adds `/chat/completions` if needed. |
-| `PORT` | The local port. `3000` is the default. |
-
-Never put the API key in `public/app.js`. Never commit `.env` to GitHub. The included `.gitignore` already ignores `.env`.
-
-If `MODEL_API_KEY` or `MODEL_NAME` is missing, the app returns this kind of clear error:
-
-> The AI model is not set up yet. Add MODEL_API_KEY and MODEL_NAME in the server .env file, then restart the app.
-
-## Check the code
-
-Run the syntax check:
-
-```bash
-npm run check
-```
-
-Check that the server is running:
-
-```text
-http://127.0.0.1:3000/api/health
-```
-
-The health check only says whether the model settings are present. It does not show the API key.
+`LLM_MODEL` is the exact multimodal model name at that provider.
+`LLM_API_KEY` stays on the server only — it is never sent to the browser.
+For a local server with no key check, put any value, for example `local`.
 
 ## API
 
-### `POST /api/analyze-plate`
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/api/health` | App + model setup status (no key) |
+| POST | `/api/analyze-plate` | Multipart: `image` file and/or `description`, optional `local_date` |
+| POST | `/api/fridge-meals` | Multipart: `image` file and/or `ingredients`, optional `local_date` |
+| GET | `/api/history` | Saved plate + fridge results, newest first |
+| DELETE | `/api/history/{id}` | Delete one saved result |
+| GET / PUT | `/api/goals` | Daily calorie + protein goals |
+| GET | `/api/today?local_date=YYYY-MM-DD` | Today's totals vs goals |
 
-Send a photo, written meal, or both:
+Images: JPG, PNG or WebP, up to 8 MB. At least one of image/text is
+required. If the model is not configured, AI endpoints return HTTP 503
+with a simple-English setup message — never a fake answer.
 
-```json
-{
-  "imageDataUrl": "data:image/jpeg;base64,...",
-  "description": "2 roti, dal, sabzi and salad"
-}
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest backend/tests -v
 ```
 
-### `POST /api/fridge-meals`
+Tests use a fake provider that exists only inside the test file, so they
+run with no API key and no network. They cover health (key never leaks),
+plate analysis + history + today, image upload, fridge meals, goals,
+delete, the JSON repair retry, validation errors, and the
+missing-config 503.
 
-Send a photo, ingredients, or both:
+## Docker
 
-```json
-{
-  "imageDataUrl": "data:image/jpeg;base64,...",
-  "ingredients": "eggs, spinach, paneer, tomato"
-}
+```bash
+docker build -t plate-nutrition-app .
+docker run --env-file .env -p 8000:8000 -v plate-data:/app/data plate-nutrition-app
 ```
 
-The browser sends the photo to this app's Node server. The Node server then calls the model provider. The API key stays on the server.
+## Notes
 
-## Project structure
-
-```text
-plate-nutrition-app/
-├── public/
-│   ├── app.js        # Phone app screens and local history
-│   ├── index.html    # App page
-│   └── styles.css    # App design
-├── .env.example      # Example settings, with no secrets
-├── .gitignore        # Keeps .env and local files out of GitHub
-├── package.json      # Start and check commands
-├── README.md         # This file
-└── server.js         # Small Node server and model API calls
-```
-
-## Privacy and safety notes
-
-- History and goals save in browser local storage on the user's device.
-- A photo is sent to the model provider only when the user asks for a scan.
-- Nutrition numbers from a photo or words are a close guess.
-- The app is not a medical report and does not give medical advice.
-- For a public deployment, use HTTPS, add rate limits, and review your model provider's privacy rules.
-
-## Next steps
-
-- Choose the advanced multimodal model.
-- Add its key, model name, and base URL in `.env`.
-- Test with real plate and fridge photos.
-- Later, build a native iOS app if needed.
+- Nutrition numbers from a photo or words are a close guess from the
+  model, not a medical report.
+- History and goals are saved in SQLite (`data/plate.db` by default).
+  Photos are stored with their scan so History can show thumbnails.
+- The Muse space version of this app uses Muse's built-in model. This
+  GitHub copy is the standalone end-to-end app: Python backend + the
+  provider/model you configure in `.env`.
