@@ -348,3 +348,81 @@ def test_migration_old_rows_default_consumed(tmp_path: Path):
     assert history[0]["consumed"] is True  # old scan still counts
     today = migrated.get("/api/today", params={"local_date": "2026-12-30"}).json()
     assert today["calories"] == 500 and today["meals"] == 1
+
+
+# --- OpenRouter 503 resilience: retry + free-model fallback ---
+
+def _mock_provider(handler, model="openrouter/free"):
+    import httpx as _httpx
+    from backend.app.llm.openai_compatible import OpenAICompatibleProvider
+
+    async def no_sleep(_seconds):
+        return None
+
+    return OpenAICompatibleProvider(
+        model=model, api_key="test-key",
+        base_url="https://openrouter.ai/api/v1", timeout=30,
+        _transport=_httpx.MockTransport(handler), _sleep=no_sleep,
+    )
+
+
+def _ok_response():
+    import httpx as _httpx
+    return _httpx.Response(
+        200, json={"choices": [{"message": {"content": '{"ok": true}'}}]}
+    )
+
+
+def test_provider_retries_503_then_succeeds():
+    import asyncio
+    import httpx as _httpx
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) < 3:
+            return _httpx.Response(503, json={"error": "busy"})
+        return _ok_response()
+
+    provider = _mock_provider(handler)
+    text = asyncio.run(provider.complete("sys", "user"))
+    assert text == '{"ok": true}'
+    assert len(calls) == 3
+
+
+def test_provider_falls_back_to_free_vision_model():
+    import asyncio
+    import json as _json
+    import httpx as _httpx
+
+    models = []
+
+    def handler(request):
+        model = _json.loads(request.content)["model"]
+        models.append(model)
+        if model == "openrouter/free":
+            return _httpx.Response(503, json={"error": "busy"})
+        return _ok_response()
+
+    provider = _mock_provider(handler)
+    text = asyncio.run(provider.complete("sys", "user"))
+    assert text == '{"ok": true}'
+    assert models[:3] == ["openrouter/free"] * 3
+    assert models[3] == "google/gemma-4-31b-it:free"
+
+
+def test_provider_all_busy_gives_simple_error():
+    import asyncio
+    import httpx as _httpx
+    import pytest as _pytest
+    from backend.app.llm.base import LLMError
+
+    def handler(request):
+        return _httpx.Response(503, json={"error": "busy"})
+
+    provider = _mock_provider(handler)
+    with _pytest.raises(LLMError) as excinfo:
+        asyncio.run(provider.complete("sys", "user"))
+    assert "free AI models are busy" in excinfo.value.message
+    assert "wait 1 minute" in excinfo.value.message
