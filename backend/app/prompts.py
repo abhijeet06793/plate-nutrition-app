@@ -93,10 +93,21 @@ def plate_prompt(
     return "\n\n".join(parts)
 
 
-def fridge_prompt(ingredients: str | None, has_image: bool) -> str:
+def fridge_prompt(
+    ingredients: str | None, has_image: bool, image_count: int = 0
+) -> str:
     parts = []
-    if has_image:
+    count = image_count or (1 if has_image else 0)
+    if count == 1:
         parts.append("Look at the fridge / ingredients photo. List the ingredients you can see.")
+    elif count > 1:
+        parts.append(
+            f"Look at all {count} fridge / ingredients photos together. "
+            "They show different shelves or parts of the same fridge. "
+            "Combine the ingredients from every photo into one list. "
+            "If the same ingredient is in more than one photo, list it "
+            "only once. Do not miss ingredients from any photo."
+        )
     if ingredients:
         parts.append(f"The person has these ingredients: {ingredients}.")
     parts.append(

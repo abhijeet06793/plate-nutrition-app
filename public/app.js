@@ -20,7 +20,7 @@ const COMMON_INGREDIENTS = [
 // Files the user picked, waiting to be sent to the backend.
 const state = {
   plateFile: null,
-  fridgeFile: null,
+  fridgeFiles: [], // up to 3 fridge photos, checked together
   selectedIngredients: new Set(),
   // Last scan in this session, so Retry can resend the original photo.
   lastPlateId: null,
@@ -142,17 +142,17 @@ async function apiStream(path, form, container, fallbackPath) {
 // Shrink a big phone photo before upload. Vercel accepts at most
 // 4.5 MB per request, and a smaller photo also uploads faster and
 // costs fewer model tokens. 1280 px is plenty to see the food.
-async function shrinkPhoto(file) {
+async function shrinkPhoto(file, maxSide = 1280, quality = 0.8) {
   try {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
     if (scale === 1 && file.size <= 3.5 * 1024 * 1024) return file;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
     canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.8));
+      canvas.toBlob(resolve, 'image/jpeg', quality));
     if (!blob) return file;
     return new File([blob], 'photo.jpg', { type: 'image/jpeg' });
   } catch {
@@ -440,13 +440,14 @@ async function getFridgeMeals() {
   const button = $('#get-fridge-meals');
   const typed = $('#fridge-text').value.trim();
   const ingredients = [...state.selectedIngredients, typed].filter(Boolean).join(', ');
-  if (!state.fridgeFile && !ingredients) {
-    setStatus('#fridge-status', 'Please add a fridge photo or write your ingredients.', true);
+  if (!state.fridgeFiles.length && !ingredients) {
+    setStatus('#fridge-status', 'Please add fridge photos, write, or speak your ingredients.', true);
     return;
   }
 
   const form = new FormData();
-  if (state.fridgeFile) form.append('image', state.fridgeFile);
+  // All fridge photos go in ONE request, so the AI checks them together.
+  state.fridgeFiles.forEach((file) => form.append('images', file));
   if (ingredients) form.append('ingredients', ingredients);
   form.append('local_date', localDateKey());
 
@@ -707,7 +708,7 @@ async function toggleRecording(button) {
     stream.getTracks().forEach((track) => track.stop());
     activeRecording = null;
     button.classList.remove('recording');
-    button.querySelector('span').textContent = 'Speak';
+    button.querySelector('span').textContent = button.dataset.micLabel || 'Speak';
     const type = recorder.mimeType || mimeType || 'audio/webm';
     const extension = type.includes('mp4') ? 'm4a'
       : type.includes('ogg') ? 'ogg' : 'webm';
@@ -750,7 +751,7 @@ function finishSpeechOnly(button) {
   const session = activeRecording;
   activeRecording = null;
   button.classList.remove('recording');
-  button.querySelector('span').textContent = 'Speak';
+  button.querySelector('span').textContent = button.dataset.micLabel || 'Speak';
   if (session?.liveText) {
     session.target.focus();
     micStatus(button, 'Done. Check the words, then continue.');
@@ -901,15 +902,113 @@ setupPhoto({
   stateKey: 'plateFile',
   status: '#scan-status',
 });
-setupPhoto({
-  input: $('#fridge-photo'),
-  preview: $('#fridge-preview'),
-  label: $('#fridge-photo-label'),
-  removeButton: $('#remove-fridge-photo'),
-  retakeButton: $('#retake-fridge-photo'),
-  stateKey: 'fridgeFile',
-  status: '#fridge-status',
-});
+setupFridgePhotos();
+
+
+// Fridge photos: up to 3 pictures, all checked together in one request.
+// Each thumbnail has Retake (replace this photo) and Remove.
+const MAX_FRIDGE_PHOTOS = 3;
+let fridgeReplaceIndex = null;
+
+function renderFridgePreviews() {
+  const box = $('#fridge-previews');
+  box.innerHTML = state.fridgeFiles.map((file, index) => `
+    <figure class="fridge-thumb">
+      <img src="${escapeHtml(file._previewUrl || '')}" alt="Fridge photo ${index + 1} preview">
+      <figcaption>Photo ${index + 1}</figcaption>
+      <div class="fridge-thumb-actions">
+        <button type="button" class="fridge-thumb-button" data-fridge-retake="${index}" aria-label="Retake fridge photo ${index + 1}">Retake</button>
+        <button type="button" class="fridge-thumb-button remove" data-fridge-remove="${index}" aria-label="Remove fridge photo ${index + 1}">Remove</button>
+      </div>
+    </figure>`).join('');
+  $('#fridge-photo-count').textContent =
+    `${state.fridgeFiles.length} of ${MAX_FRIDGE_PHOTOS} photos`;
+  $('#remove-fridge-photos').hidden = !state.fridgeFiles.length;
+  $('#fridge-add-label').textContent = state.fridgeFiles.length >= MAX_FRIDGE_PHOTOS
+    ? '3 photos added (full)'
+    : state.fridgeFiles.length ? 'Add one more photo' : 'Add fridge photos';
+}
+
+function setupFridgePhotos() {
+  const input = $('#fridge-photo');
+  renderFridgePreviews();
+
+  input.addEventListener('change', async () => {
+    const picked = [...(input.files || [])];
+    input.value = '';
+    if (!picked.length) { fridgeReplaceIndex = null; return; }
+
+    const valid = [];
+    for (const file of picked) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        setStatus('#fridge-status', 'Please use JPG, PNG, or WebP photos.', true);
+        continue;
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        setStatus('#fridge-status', 'One photo is too big. Please use photos under 8 MB.', true);
+        continue;
+      }
+      valid.push(file);
+    }
+    if (!valid.length) { fridgeReplaceIndex = null; return; }
+
+    // Room left: replacing one photo frees its slot first.
+    const replacing = fridgeReplaceIndex !== null
+      && fridgeReplaceIndex < state.fridgeFiles.length;
+    const room = MAX_FRIDGE_PHOTOS - state.fridgeFiles.length + (replacing ? 1 : 0);
+    if (valid.length > room) {
+      setStatus('#fridge-status',
+        `You can add at most 3 fridge photos. ${room > 0 ? `Only ${room} more can be added.` : 'Remove one photo first.'}`,
+        true);
+    }
+    const accepted = valid.slice(0, Math.max(0, room));
+    // Shrink each photo more (1024px) so 3 photos fit one upload.
+    const ready = [];
+    for (const file of accepted) {
+      const small = await shrinkPhoto(file, 1024, 0.75);
+      small._previewUrl = URL.createObjectURL(small);
+      ready.push(small);
+    }
+    if (replacing && ready.length) {
+      const old = state.fridgeFiles[fridgeReplaceIndex];
+      if (old?._previewUrl) URL.revokeObjectURL(old._previewUrl);
+      state.fridgeFiles.splice(fridgeReplaceIndex, 1, ready[0]);
+      state.fridgeFiles.push(...ready.slice(1));
+    } else {
+      state.fridgeFiles.push(...ready);
+    }
+    fridgeReplaceIndex = null;
+    renderFridgePreviews();
+    if (ready.length) {
+      setStatus('#fridge-status',
+        `${state.fridgeFiles.length} fridge photo${state.fridgeFiles.length > 1 ? 's are' : ' is'} ready. All photos will be checked together.`);
+    }
+  });
+
+  $('#fridge-previews').addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-fridge-remove]');
+    const retake = event.target.closest('[data-fridge-retake]');
+    if (remove) {
+      const [gone] = state.fridgeFiles.splice(Number(remove.dataset.fridgeRemove), 1);
+      if (gone?._previewUrl) URL.revokeObjectURL(gone._previewUrl);
+      renderFridgePreviews();
+      setStatus('#fridge-status', '');
+    } else if (retake) {
+      fridgeReplaceIndex = Number(retake.dataset.fridgeRetake);
+      setStatus('#fridge-status', 'Take or choose a new photo for this one.');
+      input.click();
+    }
+  });
+
+  $('#remove-fridge-photos').addEventListener('click', () => {
+    state.fridgeFiles.forEach((file) => {
+      if (file._previewUrl) URL.revokeObjectURL(file._previewUrl);
+    });
+    state.fridgeFiles = [];
+    renderFridgePreviews();
+    setStatus('#fridge-status', '');
+  });
+}
 
 $('#analyze-plate').addEventListener('click', analyzePlate);
 $('#get-fridge-meals').addEventListener('click', getFridgeMeals);

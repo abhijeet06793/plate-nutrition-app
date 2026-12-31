@@ -154,6 +154,25 @@ def create_app(
             )
         return ImageInput(data=data, mime_type=upload.content_type)
 
+    async def read_images(
+        single: Optional[UploadFile],
+        multiple: Optional[list[UploadFile]],
+        max_count: int = 3,
+    ) -> list[ImageInput]:
+        """Fridge photos: old single 'image' plus new 'images' list, max 3."""
+        uploads = [u for u in [single, *(multiple or [])] if u and u.filename]
+        if len(uploads) > max_count:
+            raise HTTPException(
+                status_code=422,
+                detail="Please add at most 3 fridge photos.",
+            )
+        result: list[ImageInput] = []
+        for upload in uploads:
+            item = await read_image(upload)
+            if item is not None:
+                result.append(item)
+        return result
+
     def clean_local_date(value: Optional[str]) -> str:
         if value:
             try:
@@ -237,11 +256,13 @@ def create_app(
             createdAt=created_at, consumed=None,
         )
 
-    def save_fridge(result, image_input, day) -> SavedFridgeResult:
+    def save_fridge(result, image_inputs, day) -> SavedFridgeResult:
+        # History thumbnail: first fridge photo (combined result saved).
+        first = image_inputs[0] if image_inputs else None
         scan_id, created_at = store.insert_scan(
             kind="fridge", local_date=day, title="Fridge meal ideas",
             calories=0, protein=0, score=None,
-            image_data_url=image_input.data_url if image_input else None,
+            image_data_url=first.data_url if first else None,
             result=result.model_dump(),
         )
         return SavedFridgeResult(
@@ -361,53 +382,43 @@ def create_app(
     @app.post("/api/fridge-meals", response_model=SavedFridgeResult)
     async def fridge_meals(
         image: Optional[UploadFile] = File(default=None),
+        images: list[UploadFile] = File(default=[]),
         ingredients: Optional[str] = Form(default=None),
         local_date: Optional[str] = Form(default=None),
     ) -> SavedFridgeResult:
-        image_input = await read_image(image)
+        image_inputs = await read_images(image, images, max_count=3)
         text = (ingredients or "").strip() or None
-        if image_input is None and text is None:
+        if not image_inputs and text is None:
             raise HTTPException(
                 status_code=422,
-                detail="Please add a fridge photo or write your ingredients.",
+                detail="Please add fridge photos, write, or speak your ingredients.",
             )
         result = await services.fridge_meals(
-            resolve_provider(), text, image_input
+            resolve_provider(), text, images=image_inputs
         )
         day = clean_local_date(local_date)
-        scan_id, created_at = store.insert_scan(
-            kind="fridge",
-            local_date=day,
-            title="Fridge meal ideas",
-            calories=0,
-            protein=0,
-            score=None,
-            image_data_url=image_input.data_url if image_input else None,
-            result=result.model_dump(),
-        )
-        return SavedFridgeResult(
-            **result.model_dump(), id=scan_id, localDate=day, createdAt=created_at
-        )
+        return save_fridge(result, image_inputs, day)
 
 
     @app.post("/api/fridge-meals/stream")
     async def fridge_meals_stream(
         image: Optional[UploadFile] = File(default=None),
+        images: list[UploadFile] = File(default=[]),
         ingredients: Optional[str] = Form(default=None),
         local_date: Optional[str] = Form(default=None),
     ):
-        image_input = await read_image(image)
+        image_inputs = await read_images(image, images, max_count=3)
         text = (ingredients or "").strip() or None
-        if image_input is None and text is None:
+        if not image_inputs and text is None:
             raise HTTPException(
                 status_code=422,
-                detail="Please add a fridge photo or write your ingredients.",
+                detail="Please add fridge photos, write, or speak your ingredients.",
             )
         day = clean_local_date(local_date)
         provider = resolve_provider()
         return streaming_response(
-            services.fridge_meals_stream(provider, text, image_input),
-            lambda result: save_fridge(result, image_input, day),
+            services.fridge_meals_stream(provider, text, images=image_inputs),
+            lambda result: save_fridge(result, image_inputs, day),
         )
 
     @app.get("/api/history", response_model=list[HistoryItem])

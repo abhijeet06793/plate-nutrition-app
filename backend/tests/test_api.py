@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.config import Settings
-from backend.app.llm.base import ImageInput
+from backend.app.llm.base import ImageInput, normalize_images
 from backend.app.main import create_app
 
 PLATE_JSON = {
@@ -78,11 +78,15 @@ class FakeProvider:
 
     def __init__(self):
         self.calls: list[str] = []
+        self.image_counts: list[int] = []
 
     async def complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> str:
         self.calls.append(user)
+        self.image_counts.append(len(normalize_images(image, images)))
         if "not valid JSON" in user:
             return json.dumps(PLATE_JSON)  # repair retry succeeds
         if "REPAIR-ME" in user and len(self.calls) == 1:
@@ -98,9 +102,9 @@ class FakeProvider:
             return json.dumps(corrected)
         return json.dumps(PLATE_JSON)
 
-    async def stream_complete(self, system, user, image=None):
+    async def stream_complete(self, system, user, image=None, images=None):
         # TEST-ONLY: yield the same answer in small pieces.
-        text = await self.complete(system, user, image)
+        text = await self.complete(system, user, image, images=images)
         for index in range(0, len(text), 40):
             yield text[index:index + 40]
 
@@ -190,6 +194,87 @@ def test_fridge_meals(client: TestClient):
     history = client.get("/api/history").json()
     assert history[0]["kind"] == "fridge"
 
+
+
+def _fridge_client(tmp_path: Path):
+    provider = FakeProvider()
+    settings = Settings(
+        llm_provider="openai_compatible", llm_model="fake-model",
+        llm_api_key="test-secret-key", db_path=tmp_path / "fridge.db",
+    )
+    return TestClient(create_app(settings=settings, provider=provider)), provider
+
+
+def test_fridge_three_photos_checked_together(tmp_path: Path):
+    client, provider = _fridge_client(tmp_path)
+    files = [
+        ("images", (f"fridge{i}.png", b"\x89PNG fake bytes", "image/png"))
+        for i in range(3)
+    ]
+    response = client.post(
+        "/api/fridge-meals", files=files,
+        data={"ingredients": "paneer", "local_date": "2026-12-31"},
+    )
+    assert response.status_code == 200
+    assert response.json()["meals"][0]["name"] == "Spinach Egg Bhurji"
+    # All 3 photos reached the provider in ONE call, prompt says combine.
+    assert provider.image_counts == [3]
+    assert "all 3 fridge" in provider.calls[0]
+    assert "only once" in provider.calls[0]
+    history = client.get("/api/history").json()
+    assert history[0]["kind"] == "fridge"
+    assert history[0]["imageDataUrl"].startswith("data:image/png;base64,")
+
+
+def test_fridge_stream_three_photos(tmp_path: Path):
+    client, provider = _fridge_client(tmp_path)
+    files = [
+        ("images", (f"fridge{i}.jpg", b"fake-jpeg", "image/jpeg"))
+        for i in range(3)
+    ]
+    response = client.post("/api/fridge-meals/stream", files=files, data={})
+    assert response.status_code == 200
+    assert "event: result" in response.text
+    assert provider.image_counts == [3]
+
+
+def test_fridge_more_than_three_photos_rejected(tmp_path: Path):
+    client, provider = _fridge_client(tmp_path)
+    files = [
+        ("images", (f"fridge{i}.png", b"\x89PNG fake", "image/png"))
+        for i in range(4)
+    ]
+    response = client.post("/api/fridge-meals", files=files, data={})
+    assert response.status_code == 422
+    assert "at most 3" in response.json()["detail"]
+    assert provider.calls == []  # AI never called
+    stream = client.post("/api/fridge-meals/stream", files=files, data={})
+    assert stream.status_code == 422
+
+
+def test_fridge_single_photo_still_works(tmp_path: Path):
+    client, provider = _fridge_client(tmp_path)
+    response = client.post(
+        "/api/fridge-meals",
+        files={"image": ("fridge.png", b"\x89PNG fake", "image/png")},
+        data={},
+    )
+    assert response.status_code == 200
+    assert provider.image_counts == [1]
+
+
+def test_fridge_speak_and_multi_photo_ui_present(client: TestClient):
+    html = client.get("/").text
+    # Clearly visible Speak next to fridge ingredients text.
+    assert 'data-mic="fridge-text"' in html
+    assert "Speak ingredients" in html
+    assert html.index("Speak ingredients") < html.index('id="fridge-text"')
+    # Up to 3 photos selectable at once.
+    assert 'id="fridge-photo"' in html and "multiple" in html
+    assert "up to 3" in html
+    js = client.get("/app.js").text
+    assert "MAX_FRIDGE_PHOTOS = 3" in js
+    assert "data-fridge-retake" in js and "data-fridge-remove" in js
 
 def test_goals_round_trip_and_delete(client: TestClient):
     put = client.put("/api/goals", json={"calories": 1800, "protein": 90})

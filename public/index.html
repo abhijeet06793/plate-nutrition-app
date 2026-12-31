@@ -60,24 +60,28 @@
     <section id="view-fridge" class="view" aria-labelledby="fridge-heading">
       <div class="card">
         <h2 id="fridge-heading">What can I cook?</h2>
-        <p class="muted">Add a fridge photo, tap ingredients, write, or speak them.</p>
+        <p class="muted">Add up to 3 fridge photos, tap ingredients, write, or speak them.</p>
 
-        <div class="photo-wrap">
-        <label class="photo-box" for="fridge-photo">
-          <input id="fridge-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
-          <img id="fridge-preview" alt="Your fridge photo preview" hidden>
-          <span id="fridge-photo-label"><strong><svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> Add fridge photo</strong><small>Tap to use your camera or photos</small></span>
+        <p class="field-label">Add fridge photos <span class="small">(up to 3)</span></p>
+        <div id="fridge-previews" class="fridge-previews" aria-live="polite"></div>
+        <label class="photo-box fridge-photo-box" for="fridge-photo">
+          <input id="fridge-photo" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+          <span id="fridge-photo-label"><strong><svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> <span id="fridge-add-label">Add fridge photos</span></strong><small>Choose up to 3 photos, or add one by one. All photos are checked together.</small></span>
         </label>
-        <button id="retake-fridge-photo" class="retake-button" type="button" hidden aria-label="Retake photo" title="Retake photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round"/><path d="M20 3v4h-4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Retake</span></button>
+        <div class="fridge-photo-actions">
+          <span id="fridge-photo-count" class="small">0 of 3 photos</span>
+          <button id="remove-fridge-photos" class="text-button" type="button" hidden>Remove all photos</button>
         </div>
-        <button id="remove-fridge-photo" class="text-button" type="button" hidden>Remove photo</button>
 
         <p class="field-label">Tap ingredients you have</p>
         <div id="ingredient-chips" class="chips"></div>
 
-        <label class="field-label" for="fridge-text">Or write ingredients</label>
+        <div class="fridge-speak-row">
+          <label class="field-label" for="fridge-text">Or write or speak ingredients</label>
+          <button type="button" class="mic-button fridge-speak-button" data-mic="fridge-text" data-mic-status="#fridge-status" data-mic-label="Speak ingredients" aria-label="Speak fridge ingredients instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak ingredients</span></button>
+        </div>
+        <p class="mic-hint fridge-speak-hint">Tap Speak, say your ingredients. Words will come live in the box below.</p>
         <textarea id="fridge-text" rows="3" placeholder="Example: eggs, spinach, paneer, tomato"></textarea>
-        <div class="mic-row"><button type="button" class="mic-button" data-mic="fridge-text" data-mic-status="#fridge-status" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap, speak your food. Words will come live in the box.</span></div>
 
         <button id="get-fridge-meals" class="primary-button" type="button">Give me 3 healthy meals</button>
         <p id="fridge-status" class="status" role="status" aria-live="polite"></p>

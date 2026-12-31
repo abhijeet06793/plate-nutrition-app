@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from typing import AsyncIterator, Optional, Protocol
+from typing import AsyncIterator, Iterable, Optional, Protocol, Union
 
 
 class LLMNotConfigured(Exception):
@@ -34,6 +34,19 @@ class ImageInput:
         return f"data:{self.mime_type};base64,{self.base64_data}"
 
 
+def normalize_images(
+    image: Optional[ImageInput] = None,
+    images: Optional[Iterable[ImageInput]] = None,
+) -> list[ImageInput]:
+    """One list of images from the old single-image or new multi-image call."""
+    result: list[ImageInput] = []
+    if image is not None:
+        result.append(image)
+    if images:
+        result.extend(item for item in images if item is not None)
+    return result
+
+
 class LLMProvider(Protocol):
     """Every provider implements this one method.
 
@@ -45,14 +58,18 @@ class LLMProvider(Protocol):
     model: str
 
     async def complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> str:
         ...
 
     # Optional: providers that can stream implement this too.
     # services.py checks with getattr, so it is not required.
     def stream_complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> AsyncIterator[str]:
         ...
 

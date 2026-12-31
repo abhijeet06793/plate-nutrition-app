@@ -6,7 +6,7 @@ from typing import Optional
 
 import httpx
 
-from .base import ImageInput, LLMError, provider_http_error
+from .base import ImageInput, LLMError, normalize_images, provider_http_error
 
 
 class AnthropicProvider:
@@ -19,17 +19,19 @@ class AnthropicProvider:
         self._timeout = timeout
 
     async def complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> str:
         content: list[dict] = []
-        if image is not None:
+        for item in normalize_images(image, images):
             content.append(
                 {
                     "type": "image",
                     "source": {
                         "type": "base64",
-                        "media_type": image.mime_type,
-                        "data": image.base64_data,
+                        "media_type": item.mime_type,
+                        "data": item.base64_data,
                     },
                 }
             )

@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .base import ImageInput, LLMError, provider_http_error
+from .base import ImageInput, LLMError, normalize_images, provider_http_error
 
 
 class GeminiProvider:
@@ -20,15 +20,17 @@ class GeminiProvider:
         self._timeout = timeout
 
     async def complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> str:
         parts: list[dict] = [{"text": user}]
-        if image is not None:
+        for item in normalize_images(image, images):
             parts.append(
                 {
                     "inline_data": {
-                        "mime_type": image.mime_type,
-                        "data": image.base64_data,
+                        "mime_type": item.mime_type,
+                        "data": item.base64_data,
                     }
                 }
             )

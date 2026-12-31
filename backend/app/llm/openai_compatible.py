@@ -19,7 +19,7 @@ from typing import AsyncIterator, Awaitable, Callable, Optional
 
 import httpx
 
-from .base import ImageInput, LLMError, provider_http_error
+from .base import ImageInput, LLMError, normalize_images, provider_http_error
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +69,14 @@ class OpenAICompatibleProvider:
         return [self.model]
 
     async def complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> str:
         content: list[dict] = [{"type": "text", "text": user}]
-        if image is not None:
+        for item in normalize_images(image, images):
             content.append(
-                {"type": "image_url", "image_url": {"url": image.data_url}}
+                {"type": "image_url", "image_url": {"url": item.data_url}}
             )
         headers = {"Authorization": f"Bearer {self._api_key}"}
         url = f"{self._base_url}/chat/completions"
@@ -139,7 +141,9 @@ class OpenAICompatibleProvider:
 
 
     async def stream_complete(
-        self, system: str, user: str, image: Optional[ImageInput] = None
+        self, system: str, user: str,
+        image: Optional[ImageInput] = None,
+        images: Optional[list[ImageInput]] = None,
     ) -> AsyncIterator[str]:
         """Yield answer text pieces as the model writes them (SSE).
 
@@ -148,9 +152,9 @@ class OpenAICompatibleProvider:
         restart, or the user would see the answer twice.
         """
         content: list[dict] = [{"type": "text", "text": user}]
-        if image is not None:
+        for item in normalize_images(image, images):
             content.append(
-                {"type": "image_url", "image_url": {"url": image.data_url}}
+                {"type": "image_url", "image_url": {"url": item.data_url}}
             )
         headers = {"Authorization": f"Bearer {self._api_key}"}
         url = f"{self._base_url}/chat/completions"

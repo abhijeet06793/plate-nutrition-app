@@ -3,7 +3,9 @@
 A real end-to-end app. Take a photo of your plate (or write what you ate)
 and a multimodal LLM identifies the foods and returns nutrition details, a
 health score, good points, simple action tips, and healthier swaps. Add a
-fridge photo or ingredients and it suggests 3 healthy meals with easy steps.
+up to 3 fridge photos (all checked together in one AI request) or
+ingredients — typed, tapped, or spoken with the fridge Speak button —
+and it suggests 3 healthy meals with easy steps.
 Every result is saved in history, with today's calories/protein and goals.
 
 **Backend: Python (FastAPI). Frontend: phone-first web UI in simple English.**
@@ -126,7 +128,7 @@ For a local server with no key check, put any value, for example `local`.
 | GET | `/api/health` | App + model setup status (no key) |
 | POST | `/api/analyze-plate` | Multipart: `image` file and/or `description`, optional `correction`, optional `local_date` |
 | POST | `/api/history/{id}/retry` | Re-run a plate scan (optional fresh `image`, `description`, `correction`); same scan id/date/consumed choice |
-| POST | `/api/fridge-meals` | Multipart: `image` file and/or `ingredients`, optional `local_date` |
+| POST | `/api/fridge-meals` | Multipart: up to 3 photos as repeated `images` files (old single `image` still works) and/or `ingredients`, optional `local_date`. All photos are analyzed together; more than 3 returns 422. `/stream` variant streams progress |
 | GET | `/api/history` | Saved plate + fridge results, newest first |
 | DELETE | `/api/history/{id}` | Delete one saved result |
 | GET / PUT | `/api/goals` | Daily calorie + protein goals |
