@@ -20,8 +20,16 @@ PLATE_SCHEMA_HINT = """{
   "score": 0-100 health score,
   "calories": number, "protein": grams, "carbs": grams,
   "fat": grams, "fibre": grams, "sugar": grams,
-  "foods": [{"name": "...", "portion": "about how much", "note": "short note",
-             "calories": number, "protein": grams}],
+  "foods": [{"name": "...", "portion": "household measure, like 1 bowl or 2 roti",
+             "note": "short note", "calories": number, "protein": grams,
+             "quantityGrams": estimated grams of this food,
+             "quantityBasis": "how you estimated the quantity, simple words"}],
+  "quantityAnalysis": {
+    "totalWeightGrams": total estimated grams of all food,
+    "summary": "one simple sentence about the total quantity",
+    "confidence": "low, medium, or high",
+    "uncertainAbout": ["what is hard to know from the photo, simple words"]
+  },
   "goodPoints": ["simple good point", "..."],
   "tips": ["action tip 1", "action tip 2", "action tip 3"],
   "swaps": [{"instead": "...", "tryThis": "...", "why": "simple reason"}]
@@ -39,18 +47,44 @@ FRIDGE_SCHEMA_HINT = """{
 }"""
 
 
-def plate_prompt(description: str | None, has_image: bool) -> str:
+def plate_prompt(
+    description: str | None,
+    has_image: bool,
+    correction: str | None = None,
+) -> str:
     parts = []
     if has_image:
         parts.append("Look at the plate photo. Find every food you can see.")
     if description:
         parts.append(f'The person wrote this meal: "{description}".')
+    if correction:
+        parts.append(
+            "The person says the last answer was wrong. "
+            f'User correction (trust this over the photo): "{correction}". '
+            "Use the photo and the correction together. If the correction "
+            "says a food is not there, do not include that food. If the "
+            "correction gives quantities, use those quantities."
+        )
     parts.append(
-        "Estimate the portion of each food and the nutrition for the whole "
-        "meal. Give a health score out of 100, good points, exactly 3 simple "
-        "action tips, and 2 healthier swaps. If this is not food, set "
-        '"isFood": false, give score 0, all numbers 0, empty lists, and a '
-        "verdict asking for a clear plate photo."
+        "Do a deep quantity analysis. For every food: count the pieces "
+        "(for example roti, idli, eggs), look at how much of the plate it "
+        "covers, the bowl or plate size, and how thick or deep it looks. "
+        "From that, estimate the quantity in grams and in a household "
+        "measure (1 bowl, 2 roti, 1 cup), say in simple words how you "
+        "estimated it (quantityBasis), and give the calories and protein "
+        "for that quantity. The food calories should add up to about the "
+        "total calories, and the food grams should add up to about "
+        "totalWeightGrams. Say how sure you are (confidence: low, medium, "
+        "or high) and what is uncertain, for example hidden oil or food "
+        "under other food. These quantities are a close guess, not exact."
+    )
+    parts.append(
+        "Estimate the nutrition for the whole meal. Give a health score "
+        "out of 100, good points, exactly 3 simple action tips, and 2 "
+        "healthier swaps. If this is not food, set "
+        '"isFood": false, give score 0, all numbers 0, empty lists, '
+        "quantityAnalysis with totalWeightGrams 0 and confidence low, "
+        "and a verdict asking for a clear plate photo."
     )
     parts.append(f"Answer with this JSON shape:\n{PLATE_SCHEMA_HINT}")
     return "\n\n".join(parts)

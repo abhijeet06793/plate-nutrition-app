@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class FoodItem(BaseModel):
@@ -20,6 +20,28 @@ class FoodItem(BaseModel):
     note: str = ""
     calories: float = Field(ge=0)
     protein: float = Field(ge=0)
+    # Quantity depth analysis: how much of this food, in grams, and how
+    # that amount was estimated (piece count, plate coverage, bowl size).
+    # Optional so old saved results without these fields still load.
+    quantityGrams: Optional[float] = Field(default=None, ge=0)
+    quantityBasis: str = ""
+
+
+class QuantityAnalysis(BaseModel):
+    """How much food there is in total, and how sure the model is."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    totalWeightGrams: Optional[float] = Field(default=None, ge=0)
+    summary: str = ""
+    confidence: str = "medium"  # low / medium / high
+    uncertainAbout: list[str] = []
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _clean_confidence(cls, value):
+        text = str(value or "medium").strip().lower()
+        return text if text in ("low", "medium", "high") else "medium"
 
 
 class Swap(BaseModel):
@@ -46,6 +68,7 @@ class PlateResult(BaseModel):
     fibre: float = Field(ge=0)
     sugar: float = Field(ge=0)
     foods: list[FoodItem] = []
+    quantityAnalysis: Optional[QuantityAnalysis] = None
     goodPoints: list[str] = []
     tips: list[str] = []
     swaps: list[Swap] = []
@@ -94,6 +117,8 @@ class HistoryItem(BaseModel):
     createdAt: str
     imageDataUrl: Optional[str] = None
     consumed: Optional[bool] = None
+    description: Optional[str] = None
+    correction: Optional[str] = None
     result: dict
 
 

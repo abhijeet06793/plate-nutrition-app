@@ -79,17 +79,27 @@ class Database:
                     score {number},
                     image_data_url TEXT,
                     result_json TEXT NOT NULL,
-                    consumed {consumed_column}
+                    consumed {consumed_column},
+                    description TEXT,
+                    correction TEXT
                 )
                 """
             )
             # Migration for databases made before the consumed column:
             # old scans count as consumed (their old behaviour), new
             # plate scans are inserted with consumed = NULL (not chosen).
+            # Migration for databases made before description/correction:
+            # they let Retry re-run a text scan with the original words.
             if self.is_postgres:
                 conn.execute(
                     "ALTER TABLE scans ADD COLUMN IF NOT EXISTS "
                     "consumed BOOLEAN DEFAULT TRUE"
+                )
+                conn.execute(
+                    "ALTER TABLE scans ADD COLUMN IF NOT EXISTS description TEXT"
+                )
+                conn.execute(
+                    "ALTER TABLE scans ADD COLUMN IF NOT EXISTS correction TEXT"
                 )
             else:
                 columns = {
@@ -98,6 +108,14 @@ class Database:
                 if "consumed" not in columns:
                     conn.execute(
                         "ALTER TABLE scans ADD COLUMN consumed INTEGER DEFAULT 1"
+                    )
+                if "description" not in columns:
+                    conn.execute(
+                        "ALTER TABLE scans ADD COLUMN description TEXT"
+                    )
+                if "correction" not in columns:
+                    conn.execute(
+                        "ALTER TABLE scans ADD COLUMN correction TEXT"
                     )
             conn.execute(
                 """
@@ -122,14 +140,16 @@ class Database:
         image_data_url: Optional[str],
         result: dict,
         consumed: Optional[bool] = None,
+        description: Optional[str] = None,
+        correction: Optional[str] = None,
     ) -> tuple[int, str]:
         """Save one result. Returns (new id, created_at ISO time)."""
         created_at = datetime.now(timezone.utc).isoformat()
         query = """
             INSERT INTO scans (kind, local_date, created_at, title, calories,
                                protein, score, image_data_url, result_json,
-                               consumed)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               consumed, description, correction)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         # Postgres wants a real bool, SQLite wants 1/0. None = not chosen.
         consumed_value = consumed if self.is_postgres else (
@@ -138,6 +158,7 @@ class Database:
         values = (
             kind, local_date, created_at, title, calories, protein,
             score, image_data_url, json.dumps(result), consumed_value,
+            description, correction,
         )
         with self._connect() as conn:
             if self.is_postgres:
@@ -167,6 +188,8 @@ class Database:
             "imageDataUrl": row["image_data_url"],
             # True = ate it, False = not eating, None = not chosen yet.
             "consumed": None if consumed is None else bool(consumed),
+            "description": row["description"],
+            "correction": row["correction"],
             "result": json.loads(row["result_json"]),
         }
 
@@ -183,6 +206,47 @@ class Database:
             cursor = conn.execute(
                 self._sql("UPDATE scans SET consumed = ? WHERE id = ?"),
                 (value, scan_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+        return self.get_scan(scan_id)
+
+    def update_scan(
+        self,
+        scan_id: int,
+        *,
+        title: str,
+        calories: float,
+        protein: float,
+        score: Optional[float],
+        result: dict,
+        image_data_url: Optional[str] = None,
+        description: Optional[str] = None,
+        correction: Optional[str] = None,
+    ) -> Optional[dict]:
+        """Replace a scan's result after Retry / correction.
+
+        The scan keeps its id, date, time, and consumed choice, so the
+        dashboard updates in place instead of counting a second meal.
+        A new photo replaces the saved one only when one is given.
+        """
+        with self._connect() as conn:
+            cursor = conn.execute(
+                self._sql(
+                    """
+                    UPDATE scans
+                    SET title = ?, calories = ?, protein = ?, score = ?,
+                        result_json = ?,
+                        image_data_url = COALESCE(?, image_data_url),
+                        description = COALESCE(?, description),
+                        correction = COALESCE(?, correction)
+                    WHERE id = ?
+                    """
+                ),
+                (
+                    title, calories, protein, score, json.dumps(result),
+                    image_data_url, description, correction, scan_id,
+                ),
             )
             if cursor.rowcount == 0:
                 return None

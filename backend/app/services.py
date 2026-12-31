@@ -58,8 +58,11 @@ async def analyze_plate(
     provider: LLMProvider,
     description: Optional[str],
     image: Optional[ImageInput],
+    correction: Optional[str] = None,
 ) -> PlateResult:
-    prompt = prompts.plate_prompt(description, has_image=image is not None)
+    prompt = prompts.plate_prompt(
+        description, has_image=image is not None, correction=correction
+    )
     return await _call_and_validate(provider, prompt, image, PlateResult)
 
 

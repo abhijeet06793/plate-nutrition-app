@@ -7,6 +7,7 @@ Then open http://localhost:8000
 
 from __future__ import annotations
 
+import base64
 import time
 from collections import defaultdict, deque
 from datetime import date
@@ -64,6 +65,11 @@ def create_app(
     # exact on Cloud Run (1 instance), a soft guard on Vercel.
     ai_call_times: dict[str, deque] = defaultdict(deque)
     AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals"}
+    # Retry also calls the AI: /api/history/{id}/retry
+    def is_ai_path(path: str) -> bool:
+        return path in AI_PATHS or (
+            path.startswith("/api/history/") and path.endswith("/retry")
+        )
 
     def client_ip(request: Request) -> str:
         # Cloud Run and Vercel put the real visitor address first here.
@@ -76,7 +82,7 @@ def create_app(
     async def guard_public_url(request: Request, call_next):
         path = request.url.path
         if request.method != "OPTIONS" and path.startswith("/api/"):
-            if request.method == "POST" and path in AI_PATHS:
+            if request.method == "POST" and is_ai_path(path):
                 now = time.monotonic()
                 times = ai_call_times[client_ip(request)]
                 while times and now - times[0] > 3600:
@@ -135,6 +141,19 @@ def create_app(
                 )
         return date.today().isoformat()
 
+    def image_from_data_url(data_url: Optional[str]) -> Optional[ImageInput]:
+        """Turn a saved photo back into an image for Retry."""
+        if not data_url or not data_url.startswith("data:"):
+            return None
+        try:
+            header, encoded = data_url.split(",", 1)
+            mime_type = header[5:].split(";")[0] or "image/jpeg"
+            return ImageInput(
+                data=base64.b64decode(encoded), mime_type=mime_type
+            )
+        except (ValueError, TypeError):
+            return None
+
     # ------------------------------------------------------------------ API
 
     @app.get("/api/health", response_model=HealthResponse)
@@ -151,17 +170,19 @@ def create_app(
     async def analyze_plate(
         image: Optional[UploadFile] = File(default=None),
         description: Optional[str] = Form(default=None),
+        correction: Optional[str] = Form(default=None),
         local_date: Optional[str] = Form(default=None),
     ) -> SavedPlateResult:
         image_input = await read_image(image)
         text = (description or "").strip() or None
-        if image_input is None and text is None:
+        fix = (correction or "").strip() or None
+        if image_input is None and text is None and fix is None:
             raise HTTPException(
                 status_code=422,
                 detail="Please add a plate photo or write what you ate.",
             )
         result = await services.analyze_plate(
-            resolve_provider(), text, image_input
+            resolve_provider(), text, image_input, correction=fix
         )
         day = clean_local_date(local_date)
         scan_id, created_at = store.insert_scan(
@@ -173,6 +194,8 @@ def create_app(
             score=result.score,
             image_data_url=image_input.data_url if image_input else None,
             result=result.model_dump(),
+            description=text,
+            correction=fix,
         )
         return SavedPlateResult(
             **result.model_dump(),
@@ -228,6 +251,59 @@ def create_app(
                 detail="Only plate scans can be marked as eaten.",
             )
         return store.set_consumption(scan_id, body.consumed)
+
+    @app.post("/api/history/{scan_id}/retry", response_model=SavedPlateResult)
+    async def retry_scan(
+        scan_id: int,
+        image: Optional[UploadFile] = File(default=None),
+        description: Optional[str] = Form(default=None),
+        correction: Optional[str] = Form(default=None),
+    ) -> SavedPlateResult:
+        """Re-run a plate scan when the answer looks wrong.
+
+        Uses the fresh photo if the phone sends one again, otherwise the
+        saved photo. The scan keeps its id, date, and consumed choice.
+        """
+        scan = store.get_scan(scan_id)
+        if scan is None:
+            raise HTTPException(status_code=404, detail="This scan was not found.")
+        if scan["kind"] != "plate":
+            raise HTTPException(
+                status_code=422,
+                detail="Only plate scans can be retried.",
+            )
+        image_input = await read_image(image) or image_from_data_url(
+            scan.get("imageDataUrl")
+        )
+        text = (description or "").strip() or scan.get("description")
+        fix = (correction or "").strip() or None
+        if image_input is None and not text and not fix:
+            raise HTTPException(
+                status_code=422,
+                detail="This old scan has no photo or words saved. "
+                "Please scan the plate again.",
+            )
+        result = await services.analyze_plate(
+            resolve_provider(), text, image_input, correction=fix
+        )
+        updated = store.update_scan(
+            scan_id,
+            title=result.title,
+            calories=result.calories if result.isFood else 0,
+            protein=result.protein if result.isFood else 0,
+            score=result.score,
+            result=result.model_dump(),
+            image_data_url=image_input.data_url if image_input else None,
+            description=text,
+            correction=fix,
+        )
+        return SavedPlateResult(
+            **result.model_dump(),
+            id=scan_id,
+            localDate=updated["localDate"],
+            createdAt=updated["createdAt"],
+            consumed=updated["consumed"],
+        )
 
     @app.get("/api/dashboard", response_model=DashboardSummary)
     async def dashboard(local_date: Optional[str] = Query(default=None)):

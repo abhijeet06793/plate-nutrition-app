@@ -22,6 +22,10 @@ const state = {
   plateFile: null,
   fridgeFile: null,
   selectedIngredients: new Set(),
+  // Last scan in this session, so Retry can resend the original photo.
+  lastPlateId: null,
+  lastPlateFile: null,
+  lastPlateDescription: '',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -173,14 +177,68 @@ function consumptionHtml(result) {
     </div>`;
 }
 
-function plateResultHtml(result) {
+// Deep quantity analysis: how much of each food, how the AI estimated
+// it, and the calories for that quantity.
+function quantityHtml(result) {
+  const analysis = result.quantityAnalysis;
+  const foods = result.foods || [];
+  const hasGrams = foods.some((food) => Number(food.quantityGrams) > 0);
+  if (!analysis && !hasGrams) return ''; // old saved result
+  const rows = foods.map((food) => `
+    <tr>
+      <td><strong>${escapeHtml(food.name)}</strong><br><span class="small">${escapeHtml(food.portion || '')}</span></td>
+      <td>${Number(food.quantityGrams) > 0 ? `about ${formatNumber(food.quantityGrams)}g` : '—'}${food.quantityBasis ? `<br><span class="small">${escapeHtml(food.quantityBasis)}</span>` : ''}</td>
+      <td class="quantity-cal">${formatNumber(food.calories)} cal<br><span class="small">${formatNumber(food.protein)}g protein</span></td>
+    </tr>`).join('');
+  const confidence = analysis?.confidence
+    ? `<span class="badge badge-confidence">${escapeHtml(analysis.confidence)} confidence</span>`
+    : '';
+  const uncertain = analysis?.uncertainAbout?.length
+    ? `<p class="small">Hard to know from the photo: ${analysis.uncertainAbout.map(escapeHtml).join('; ')}.</p>`
+    : '';
+  return `
+    <div class="quantity-box">
+      <h3>Quantity analysis ${confidence}</h3>
+      ${analysis?.totalWeightGrams ? `<p>Total food: <strong>about ${formatNumber(analysis.totalWeightGrams)}g</strong> · <strong>${formatNumber(result.calories)} calories</strong></p>` : ''}
+      ${analysis?.summary ? `<p>${escapeHtml(analysis.summary)}</p>` : ''}
+      <table class="quantity-table">
+        <thead><tr><th>Food</th><th>Quantity</th><th>Calories</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${uncertain}
+      <p class="small">Quantity is a close guess from the photo, not exact. If it looks wrong, tap Retry or Correct it.</p>
+    </div>`;
+}
+
+// Retry / Correct it: the AI can be wrong, so the user can scan again
+// or type the correct food. The correction is trusted over the photo.
+function retryHtml(result, context) {
+  if (!result.id || !context) return '';
+  const key = `${context}-${result.id}`;
+  return `
+    <div class="retry-box">
+      <h3>Answer looks wrong?</h3>
+      <div class="retry-buttons">
+        <button type="button" class="retry-button" data-retry="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}">Retry</button>
+        <button type="button" class="retry-button correct" data-correct-toggle="${escapeHtml(key)}">Correct it</button>
+      </div>
+      <div class="correction-box" id="correction-${escapeHtml(key)}" hidden>
+        <label class="field-label" for="correction-text-${escapeHtml(key)}">Type the correct food</label>
+        <textarea id="correction-text-${escapeHtml(key)}" rows="2" placeholder="Example: 2 roti, 1 bowl dal, no rice"></textarea>
+        <button type="button" class="primary-button correction-submit" data-correct-submit="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}" data-key="${escapeHtml(key)}">Scan again with correction</button>
+      </div>
+      <p class="status retry-status" role="status" aria-live="polite"></p>
+    </div>`;
+}
+
+function plateResultHtml(result, context = '') {
   if (!result.isFood) {
     return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2><p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p></article>`;
   }
 
   const foods = result.foods.map((food) => `
     <li>
-      <div><strong>${escapeHtml(food.name)}</strong><p>${escapeHtml(food.portion)}${food.note ? ` · ${escapeHtml(food.note)}` : ''}</p></div>
+      <div><strong>${escapeHtml(food.name)}</strong><p>${escapeHtml(food.portion)}${Number(food.quantityGrams) > 0 ? ` · about ${formatNumber(food.quantityGrams)}g` : ''}${food.note ? ` · ${escapeHtml(food.note)}` : ''}</p></div>
       <div class="food-numbers">${formatNumber(food.calories)} cal<br><span class="small">${formatNumber(food.protein)}g protein</span></div>
     </li>`).join('');
 
@@ -203,10 +261,12 @@ function plateResultHtml(result) {
       </div>
       <h3>Foods in your plate</h3>
       <ul class="food-list">${foods}</ul>
+      ${quantityHtml(result)}
       ${result.goodPoints.length ? `<h3>Good points</h3>${listHtml(result.goodPoints)}` : ''}
       ${result.tips.length ? `<h3>3 simple action tips</h3>${listHtml(result.tips, true)}` : ''}
       ${swaps ? `<h3>Healthier swaps</h3>${swaps}` : ''}
       ${consumptionHtml(result)}
+      ${retryHtml(result, context)}
     </article>`;
 }
 
@@ -252,7 +312,10 @@ async function analyzePlate() {
   setStatus('#scan-status', 'The AI is looking at your plate. This can take a little time.');
   try {
     const result = await api('/api/analyze-plate', { method: 'POST', body: form });
-    $('#plate-result').innerHTML = plateResultHtml(result);
+    state.lastPlateId = result.id;
+    state.lastPlateFile = state.plateFile;
+    state.lastPlateDescription = description;
+    $('#plate-result').innerHTML = plateResultHtml(result, 'scan');
     setStatus('#scan-status', 'Done. Now tell us: are you eating this?');
     $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     loadHistory(); // refresh Today + History from the backend
@@ -322,6 +385,7 @@ function historyItemHtml(item) {
       ${image}
       <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 ${consumedBadge(item.consumed)}</p>
       ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
+      ${retryHtml({ ...result, id: item.id }, 'history')}
       <details><summary>See full result</summary>${plateResultHtml(result)}</details>
     </article>`;
 }
@@ -383,9 +447,72 @@ function renderDashboard(dashboard) {
   }).join('');
 }
 
-// One click handler for every "Yes, I ate it" / "No, not eating" button,
+// Retry a scan that looks wrong. In this session we resend the
+// original photo; from History the backend uses the saved photo.
+// A correction text is trusted over the photo by the model.
+async function retryScan(scanId, correction, button) {
+  const box = button.closest('.retry-box');
+  const status = box?.querySelector('.retry-status');
+  const form = new FormData();
+  if (String(state.lastPlateId) === String(scanId)) {
+    if (state.lastPlateFile) form.append('image', state.lastPlateFile);
+    if (state.lastPlateDescription) form.append('description', state.lastPlateDescription);
+  }
+  if (correction) form.append('correction', correction);
+  button.disabled = true;
+  if (status) status.textContent = correction
+    ? 'Scanning again with your correction…'
+    : 'Scanning again…';
+  try {
+    const result = await api(`/api/history/${scanId}/retry`, { method: 'POST', body: form });
+    if (String(state.lastPlateId) === String(scanId)) {
+      $('#plate-result').innerHTML = plateResultHtml(result, 'scan');
+    }
+    setStatus('#scan-status', correction
+      ? 'Done. Answer updated with your correction.'
+      : 'Done. Answer updated.');
+    loadHistory();
+  } catch (error) {
+    if (status) {
+      status.textContent = error.message;
+      status.classList.add('error');
+    } else {
+      setStatus('#scan-status', error.message, true);
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// One click handler for consumed choice, Retry, and Correct it buttons,
 // in the scan result and in History.
 document.addEventListener('click', async (event) => {
+  const toggle = event.target.closest('[data-correct-toggle]');
+  if (toggle) {
+    const box = document.getElementById(`correction-${toggle.dataset.correctToggle}`);
+    if (box) {
+      box.hidden = !box.hidden;
+      if (!box.hidden) box.querySelector('textarea')?.focus();
+    }
+    return;
+  }
+  const retryButton = event.target.closest('[data-retry]');
+  if (retryButton) {
+    retryScan(retryButton.dataset.retry, '', retryButton);
+    return;
+  }
+  const correctButton = event.target.closest('[data-correct-submit]');
+  if (correctButton) {
+    const text = document.getElementById(
+      `correction-text-${correctButton.dataset.key}`)?.value.trim();
+    if (!text) {
+      const status = correctButton.closest('.retry-box')?.querySelector('.retry-status');
+      if (status) status.textContent = 'Please type the correct food first.';
+      return;
+    }
+    retryScan(correctButton.dataset.correctSubmit, text, correctButton);
+    return;
+  }
   const button = event.target.closest('[data-eat]');
   if (!button) return;
   const scanId = button.dataset.eat;

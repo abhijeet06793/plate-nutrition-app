@@ -116,7 +116,8 @@ For a local server with no key check, put any value, for example `local`.
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/api/health` | App + model setup status (no key) |
-| POST | `/api/analyze-plate` | Multipart: `image` file and/or `description`, optional `local_date` |
+| POST | `/api/analyze-plate` | Multipart: `image` file and/or `description`, optional `correction`, optional `local_date` |
+| POST | `/api/history/{id}/retry` | Re-run a plate scan (optional fresh `image`, `description`, `correction`); same scan id/date/consumed choice |
 | POST | `/api/fridge-meals` | Multipart: `image` file and/or `ingredients`, optional `local_date` |
 | GET | `/api/history` | Saved plate + fridge results, newest first |
 | DELETE | `/api/history/{id}` | Delete one saved result |
@@ -310,6 +311,12 @@ Share -> **Add to Home Screen**. It opens like a phone app.
 - After a plate scan the app asks "Are you eating this?" Only food
   marked "Yes, I ate it" counts in Today and the Dashboard (today +
   last 7 days). Food over 500 calories shows a warning first.
+- Every plate result has a quantity analysis: estimated grams and
+  household measure per food, how the quantity was estimated (piece
+  count, plate coverage, bowl size), calories per food, total weight,
+  and a confidence level. If the answer looks wrong, **Retry** scans
+  again and **Correct it** lets the user type the correct food
+  (trusted over the photo); the same scan is updated in place.
 - History and goals are saved in Postgres when `DATABASE_URL` is set,
   else in a local SQLite file (`data/plate.db` by default).
   Photos are stored with their scan so History can show thumbnails.

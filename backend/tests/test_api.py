@@ -30,8 +30,23 @@ PLATE_JSON = {
     "fibre": 9,
     "sugar": 6,
     "foods": [
-        {"name": "Dal", "portion": "1 bowl", "note": "", "calories": 200, "protein": 12}
+        {
+            "name": "Dal", "portion": "1 bowl", "note": "", "calories": 200,
+            "protein": 12, "quantityGrams": 180,
+            "quantityBasis": "One full bowl, about half the plate.",
+        },
+        {
+            "name": "Rice", "portion": "1 cup", "note": "", "calories": 400,
+            "protein": 13, "quantityGrams": 220,
+            "quantityBasis": "One cup mound covering half the plate.",
+        },
     ],
+    "quantityAnalysis": {
+        "totalWeightGrams": 400,
+        "summary": "About 400g of food in total.",
+        "confidence": "medium",
+        "uncertainAbout": ["oil hidden in the dal"],
+    },
     "goodPoints": ["Dal has protein."],
     "tips": ["Add salad.", "Drink water.", "Eat slowly."],
     "swaps": [{"instead": "White rice", "tryThis": "Brown rice", "why": "More fibre."}],
@@ -73,6 +88,13 @@ class FakeProvider:
             return "this is not json"
         if "healthy meals" in user:
             return json.dumps(FRIDGE_JSON)
+        if "no rice" in user:
+            # Correction trusted: corrected meal, different numbers.
+            corrected = dict(PLATE_JSON)
+            corrected["title"] = "Corrected Thali"
+            corrected["calories"] = 450
+            corrected["protein"] = 20
+            return json.dumps(corrected)
         return json.dumps(PLATE_JSON)
 
 
@@ -445,3 +467,113 @@ def test_provider_fallback_404_moves_to_next_model():
     provider = _mock_provider(handler)
     assert asyncio.run(provider.complete("sys", "user")) == '{"ok": true}'
     assert models[-1] == "google/gemma-4-26b-a4b-it:free"
+
+
+# --- Retry + correction + quantity depth analysis ---
+
+def test_quantity_analysis_in_result_and_history(client: TestClient):
+    body = client.post(
+        "/api/analyze-plate", data={"description": "dal and rice"}
+    ).json()
+    assert body["quantityAnalysis"]["totalWeightGrams"] == 400
+    assert body["quantityAnalysis"]["confidence"] == "medium"
+    assert body["quantityAnalysis"]["uncertainAbout"] == ["oil hidden in the dal"]
+    dal = body["foods"][0]
+    assert dal["quantityGrams"] == 180
+    assert "half the plate" in dal["quantityBasis"]
+    history = client.get("/api/history").json()
+    assert history[0]["result"]["quantityAnalysis"]["totalWeightGrams"] == 400
+    assert history[0]["description"] == "dal and rice"
+
+
+def test_old_result_without_quantity_still_valid():
+    from backend.app.schemas import PlateResult
+
+    old = {
+        "isFood": True, "title": "Old", "score": 70, "calories": 500,
+        "protein": 20, "carbs": 60, "fat": 15, "fibre": 8, "sugar": 5,
+        "foods": [{"name": "Dal", "portion": "1 bowl", "calories": 200,
+                   "protein": 12}],
+    }
+    result = PlateResult.model_validate(old)
+    assert result.quantityAnalysis is None
+    assert result.foods[0].quantityGrams is None
+    # Odd confidence words are cleaned, not rejected.
+    weird = dict(old, quantityAnalysis={"confidence": "Very Sure"})
+    assert PlateResult.model_validate(weird).quantityAnalysis.confidence == "medium"
+
+
+def test_correction_on_analyze_is_trusted(tmp_path: Path):
+    provider = FakeProvider()
+    settings = Settings(
+        llm_provider="openai_compatible", llm_model="fake-model",
+        llm_api_key="test-secret-key", db_path=tmp_path / "test.db",
+    )
+    client = TestClient(create_app(settings=settings, provider=provider))
+    body = client.post(
+        "/api/analyze-plate",
+        data={"description": "thali",
+              "correction": "2 roti, 1 bowl dal, no rice"},
+    ).json()
+    assert body["title"] == "Corrected Thali"
+    assert body["calories"] == 450
+    assert any("trust this over the photo" in call for call in provider.calls)
+    assert client.get("/api/history").json()[0]["correction"] == (
+        "2 roti, 1 bowl dal, no rice"
+    )
+
+
+def test_retry_updates_same_scan_and_keeps_consumed(client: TestClient):
+    created = client.post(
+        "/api/analyze-plate",
+        data={"description": "dal and rice", "local_date": "2026-12-31"},
+    ).json()
+    client.post(f"/api/history/{created['id']}/consumption", json={"consumed": True})
+    today = client.get("/api/today", params={"local_date": "2026-12-31"}).json()
+    assert today["calories"] == 600
+
+    # Plain retry: same id, same date, consumed choice kept.
+    retried = client.post(f"/api/history/{created['id']}/retry", data={})
+    assert retried.status_code == 200
+    body = retried.json()
+    assert body["id"] == created["id"]
+    assert body["localDate"] == "2026-12-31"
+    assert body["consumed"] is True
+    assert len(client.get("/api/history").json()) == 1
+
+    # Retry with correction: numbers update, dashboard follows, still 1 meal.
+    fixed = client.post(
+        f"/api/history/{created['id']}/retry",
+        data={"correction": "2 roti, 1 bowl dal, no rice"},
+    ).json()
+    assert fixed["title"] == "Corrected Thali"
+    assert fixed["calories"] == 450
+    assert fixed["consumed"] is True
+    today = client.get("/api/today", params={"local_date": "2026-12-31"}).json()
+    assert today["calories"] == 450 and today["meals"] == 1
+    history = client.get("/api/history").json()
+    assert history[0]["correction"] == "2 roti, 1 bowl dal, no rice"
+
+
+def test_retry_with_saved_photo(client: TestClient):
+    created = client.post(
+        "/api/analyze-plate",
+        files={"image": ("plate.png", b"\x89PNG fake bytes", "image/png")},
+    ).json()
+    retried = client.post(f"/api/history/{created['id']}/retry", data={})
+    assert retried.status_code == 200
+    assert retried.json()["id"] == created["id"]
+    # Saved photo is still there after retry.
+    assert client.get("/api/history").json()[0]["imageDataUrl"].startswith(
+        "data:image/png;base64,"
+    )
+
+
+def test_retry_errors(client: TestClient):
+    assert client.post("/api/history/9999/retry", data={}).status_code == 404
+    fridge = client.post(
+        "/api/fridge-meals", data={"ingredients": "eggs"}
+    ).json()
+    assert client.post(
+        f"/api/history/{fridge['id']}/retry", data={}
+    ).status_code == 422
