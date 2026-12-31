@@ -23,9 +23,9 @@
         <p class="hero-sub">Photo your plate. Know calories, protein and quantity in seconds.</p>
         <div class="hero-chips">
           <span id="hero-today" class="hero-chip hero-chip-today">Today: loading…</span>
-          <span class="hero-chip">Scan</span>
-          <span class="hero-chip">Speak</span>
-          <span class="hero-chip">Fridge meals</span>
+          <button type="button" class="hero-chip hero-chip-button" data-shortcut="scan">Scan</button>
+          <button type="button" class="hero-chip hero-chip-button" data-shortcut="speak">Speak</button>
+          <button type="button" class="hero-chip hero-chip-button" data-shortcut="fridge">Fridge meals</button>
         </div>
       </div>
       <div class="hero-mark" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><circle cx="60" cy="60" r="54" fill="rgba(255,255,255,.10)"/><circle cx="60" cy="60" r="46" fill="#fffbeb"/><circle cx="60" cy="60" r="46" stroke="rgba(255,255,255,.9)" stroke-width="2"/><circle cx="60" cy="60" r="33" fill="none" stroke="#bbf7d0" stroke-width="2.5"/><path d="M60 27c3 9-3 12-8 15 7 1.5 12-1.5 13.5-7.5C70 39 77 37.5 80 33c-7.5 0-13.5-3-20-6Z" fill="#65a30d"/><ellipse cx="46" cy="66" rx="13" ry="10" fill="#fbbf24"/><ellipse cx="72" cy="70" rx="11" ry="9" fill="#fb923c"/><circle cx="60" cy="52" r="5" fill="#f87171"/><circle cx="42" cy="82" r="4" fill="#22c55e"/><circle cx="78" cy="84" r="3.4" fill="#16a34a"/><path d="M18 34c-3 8-3 16 0 24M102 34c3 8 3 16 0 24" stroke="rgba(163,230,53,.85)" stroke-width="3" stroke-linecap="round"/></svg></div>
@@ -44,11 +44,16 @@
         </label>
         <button id="retake-plate-photo" class="retake-button" type="button" hidden aria-label="Retake photo" title="Retake photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round"/><path d="M20 3v4h-4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Retake</span></button>
         </div>
-        <button id="remove-plate-photo" class="text-button" type="button" hidden>Remove photo</button>
+        <div class="photo-actions">
+          <button id="take-plate-photo" class="photo-action-button" type="button">Take photo</button>
+          <button id="choose-plate-photo" class="photo-action-button" type="button">Choose photo</button>
+          <button id="remove-plate-photo" class="text-button" type="button" hidden>Remove photo</button>
+        </div>
+        <input id="plate-photo-library" type="file" accept="image/jpeg,image/png,image/webp" hidden>
 
-        <label class="field-label" for="plate-text">Or write your meal</label>
-        <textarea id="plate-text" rows="3" placeholder="Example: 2 roti, dal, sabzi and salad"></textarea>
-        <div class="mic-row"><button type="button" class="mic-button" data-mic="plate-text" data-mic-status="#scan-status" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap, speak your food. Words will come live in the box.</span></div>
+        <label class="field-label" for="plate-text">Add anything photo may miss</label>
+        <textarea id="plate-text" rows="3" placeholder="Example: 1 spoon ghee, no sugar. Or write the full meal: 2 roti, dal, sabzi"></textarea>
+        <div class="mic-row"><button type="button" class="mic-button" data-mic="plate-text" data-mic-status="#scan-status" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap Speak, talk, tap Stop. Words will come in the box.</span></div>
 
         <button id="analyze-plate" class="primary-button" type="button">Check my plate</button>
         <p id="scan-status" class="status" role="status" aria-live="polite"></p>
@@ -60,7 +65,7 @@
     <section id="view-fridge" class="view" aria-labelledby="fridge-heading">
       <div class="card">
         <h2 id="fridge-heading">What can I cook?</h2>
-        <p class="muted">Add up to 3 fridge photos, tap ingredients, write, or speak them.</p>
+        <p class="muted">Add up to 3 fridge photos, tap ingredients, write, or speak them. Photos, tapped ingredients and written ingredients will be checked together.</p>
 
         <p class="field-label">Add fridge photos <span class="small">(up to 3)</span></p>
         <div id="fridge-previews" class="fridge-previews" aria-live="polite"></div>
@@ -68,6 +73,11 @@
           <input id="fridge-photo" type="file" accept="image/jpeg,image/png,image/webp" multiple>
           <span id="fridge-photo-label"><strong><svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> <span id="fridge-add-label">Add fridge photos</span></strong><small>Choose up to 3 photos, or add one by one. All photos are checked together.</small></span>
         </label>
+        <div class="photo-actions">
+          <button id="take-fridge-photo" class="photo-action-button" type="button">Take photo</button>
+          <button id="choose-fridge-photo" class="photo-action-button" type="button">Choose photos</button>
+        </div>
+        <input id="fridge-photo-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
         <div class="fridge-photo-actions">
           <span id="fridge-photo-count" class="small">0 of 3 photos</span>
           <button id="remove-fridge-photos" class="text-button" type="button" hidden>Remove all photos</button>
@@ -75,15 +85,17 @@
 
         <p class="field-label">Tap ingredients you have</p>
         <div id="ingredient-chips" class="chips"></div>
+        <div id="selected-ingredients" class="selected-ingredients" aria-live="polite"></div>
 
         <div class="fridge-speak-row">
           <label class="field-label" for="fridge-text">Or write or speak ingredients</label>
           <button type="button" class="mic-button fridge-speak-button" data-mic="fridge-text" data-mic-status="#fridge-status" data-mic-label="Speak ingredients" aria-label="Speak fridge ingredients instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak ingredients</span></button>
         </div>
-        <p class="mic-hint fridge-speak-hint">Tap Speak, say your ingredients. Words will come live in the box below.</p>
+        <p class="mic-hint fridge-speak-hint">Tap Speak, talk, tap Stop. Words will come in the box.</p>
         <textarea id="fridge-text" rows="3" placeholder="Example: eggs, spinach, paneer, tomato"></textarea>
 
         <button id="get-fridge-meals" class="primary-button" type="button">Give me 3 healthy meals</button>
+        <button id="clear-fridge" class="secondary-button" type="button">Clear all</button>
         <p id="fridge-status" class="status" role="status" aria-live="polite"></p>
       </div>
 
@@ -91,33 +103,7 @@
     </section>
 
     <section id="view-history" class="view" aria-labelledby="history-heading">
-      <div class="card">
-        <h2 id="history-heading">Today</h2>
-        <div class="today-grid">
-          <div><strong id="today-calories">0</strong><span>calories</span></div>
-          <div><strong id="today-protein">0g</strong><span>protein</span></div>
-          <div><strong id="today-meals">0</strong><span>meals</span></div>
-        </div>
-        <div class="progress-block">
-          <div class="progress-label"><span>Calories goal</span><span id="calorie-progress-text"></span></div>
-          <div class="progress"><span id="calorie-progress"></span></div>
-          <div class="progress-label"><span>Protein goal</span><span id="protein-progress-text"></span></div>
-          <div class="progress protein"><span id="protein-progress"></span></div>
-        </div>
-
-        <div class="goal-grid">
-          <label>Daily calories
-            <input id="calorie-goal" type="number" min="500" max="10000" step="50" inputmode="numeric">
-          </label>
-          <label>Daily protein (g)
-            <input id="protein-goal" type="number" min="10" max="500" step="5" inputmode="numeric">
-          </label>
-        </div>
-        <button id="save-goals" class="secondary-button" type="button">Save goals</button>
-        <p id="goal-status" class="status" role="status" aria-live="polite"></p>
-      </div>
-
-      <h2 class="section-heading">History</h2>
+      <h2 id="history-heading" class="section-heading">History</h2>
       <div id="history-list"></div>
     </section>
 
@@ -125,11 +111,14 @@
       <div class="card">
         <h2 id="dashboard-heading">Dashboard</h2>
         <p class="muted">Only food you mark <strong>“Yes, I ate it”</strong> is counted here.</p>
+        <div id="pending-reminder"></div>
+        <div id="dashboard-empty"></div>
         <div class="today-grid">
           <div><strong id="dash-today-calories">0</strong><span>calories today</span></div>
           <div><strong id="dash-today-protein">0g</strong><span>protein today</span></div>
           <div><strong id="dash-today-meals">0</strong><span>meals today</span></div>
         </div>
+        <p class="calories-left-line"><strong id="calories-left">0</strong> <span>Calories left today</span></p>
         <div class="progress-block">
           <div class="progress-label"><span>Calories goal</span><span id="dash-calorie-progress-text"></span></div>
           <div class="progress"><span id="dash-calorie-progress"></span></div>
@@ -140,13 +129,28 @@
 
       <div class="card">
         <h2>Last 7 days</h2>
-        <p class="muted">Calories you ate each day.</p>
+        <p class="muted">Calories you ate each day. The line shows your daily calorie goal.</p>
         <div id="week-chart" class="week-chart" aria-label="Calories for the last 7 days"></div>
         <div class="today-grid">
           <div><strong id="week-calories">0</strong><span>calories in 7 days</span></div>
-          <div><strong id="week-average">0</strong><span>average per day</span></div>
+          <div><strong id="week-average">0</strong><span>average on logged days</span></div>
           <div><strong id="week-protein">0g</strong><span>protein in 7 days</span></div>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>Your daily goals</h2>
+        <p class="muted">This is a starting goal. Change it if your doctor or trainer gave you another goal.</p>
+        <div class="goal-grid">
+          <label>Daily calories
+            <input id="calorie-goal" type="number" min="500" max="10000" step="50" inputmode="numeric">
+          </label>
+          <label>Daily protein (g)
+            <input id="protein-goal" type="number" min="10" max="500" step="5" inputmode="numeric">
+          </label>
+        </div>
+        <button id="save-goals" class="secondary-button" type="button">Save goals</button>
+        <p id="goal-status" class="status" role="status" aria-live="polite"></p>
       </div>
     </section>
 

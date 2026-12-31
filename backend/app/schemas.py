@@ -72,6 +72,8 @@ class PlateResult(BaseModel):
     goodPoints: list[str] = []
     tips: list[str] = []
     swaps: list[Swap] = []
+    # Saved when user taps Yes, correct. Not asked from the model.
+    predictionConfirmed: bool = False
 
 
 class MealIdea(BaseModel):
@@ -144,6 +146,15 @@ class ConsumptionRequest(BaseModel):
     consumed: bool
 
 
+class PredictionRequest(BaseModel):
+    confirmed: bool
+
+
+class AteMealRequest(BaseModel):
+    mealIndex: int = Field(ge=0)
+    localDate: Optional[str] = None
+
+
 class TranscribeResponse(BaseModel):
     text: str
 
@@ -166,4 +177,7 @@ class DashboardSummary(BaseModel):
     weekMeals: int
     averageCalories: float
     averageProtein: float
+    loggedDays: int = 0
+    pendingMeals: int = 0
+    caloriesLeft: float = 0
     goals: Goals

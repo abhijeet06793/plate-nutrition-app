@@ -25,11 +25,13 @@ from . import db, services, stt
 from .config import PROJECT_ROOT, Settings, load_settings
 from .llm import ImageInput, LLMError, LLMNotConfigured, LLMProvider, get_provider
 from .schemas import (
+    AteMealRequest,
     ConsumptionRequest,
     DashboardSummary,
     Goals,
     HealthResponse,
     HistoryItem,
+    PredictionRequest,
     SavedFridgeResult,
     SavedPlateResult,
     TodaySummary,
@@ -227,7 +229,10 @@ def create_app(
                     fields = partial_fields(raw)
                     if len(raw) - last_sent >= 60 or fields:
                         last_sent = len(raw)
-                        yield sse("progress", {"chars": len(raw), **fields})
+                        step = ("Looking at your food…" if len(raw) < 300
+                                else "Checking quantity…" if len(raw) < 900
+                                else "Writing simple tips…")
+                        yield sse("progress", {"message": step, **fields})
                 elif kind == "result":
                     saved = save_result(payload)
                     yield sse("result", saved.model_dump())
@@ -249,21 +254,21 @@ def create_app(
             protein=result.protein if result.isFood else 0,
             score=result.score,
             image_data_url=image_input.data_url if image_input else None,
-            result=result.model_dump(), description=text, correction=fix,
+            result={**result.model_dump(), 'predictionConfirmed': False}, description=text, correction=fix,
         )
         return SavedPlateResult(
-            **result.model_dump(), id=scan_id, localDate=day,
+            **{**result.model_dump(), 'predictionConfirmed': False}, id=scan_id, localDate=day,
             createdAt=created_at, consumed=None,
         )
 
-    def save_fridge(result, image_inputs, day) -> SavedFridgeResult:
+    def save_fridge(result, image_inputs, day, text=None, fix=None) -> SavedFridgeResult:
         # History thumbnail: first fridge photo (combined result saved).
         first = image_inputs[0] if image_inputs else None
         scan_id, created_at = store.insert_scan(
             kind="fridge", local_date=day, title="Fridge meal ideas",
             calories=0, protein=0, score=None,
             image_data_url=first.data_url if first else None,
-            result=result.model_dump(),
+            result=result.model_dump(), description=text, correction=fix,
         )
         return SavedFridgeResult(
             **result.model_dump(), id=scan_id, localDate=day,
@@ -299,25 +304,7 @@ def create_app(
             resolve_provider(), text, image_input, correction=fix
         )
         day = clean_local_date(local_date)
-        scan_id, created_at = store.insert_scan(
-            kind="plate",
-            local_date=day,
-            title=result.title,
-            calories=result.calories if result.isFood else 0,
-            protein=result.protein if result.isFood else 0,
-            score=result.score,
-            image_data_url=image_input.data_url if image_input else None,
-            result=result.model_dump(),
-            description=text,
-            correction=fix,
-        )
-        return SavedPlateResult(
-            **result.model_dump(),
-            id=scan_id,
-            localDate=day,
-            createdAt=created_at,
-            consumed=None,  # user chooses after seeing the result
-        )
+        return save_plate(result, image_input, text, fix, day)
 
 
 
@@ -397,7 +384,7 @@ def create_app(
             resolve_provider(), text, images=image_inputs
         )
         day = clean_local_date(local_date)
-        return save_fridge(result, image_inputs, day)
+        return save_fridge(result, image_inputs, day, text)
 
 
     @app.post("/api/fridge-meals/stream")
@@ -418,7 +405,7 @@ def create_app(
         provider = resolve_provider()
         return streaming_response(
             services.fridge_meals_stream(provider, text, images=image_inputs),
-            lambda result: save_fridge(result, image_inputs, day),
+            lambda result: save_fridge(result, image_inputs, day, text),
         )
 
     @app.get("/api/history", response_model=list[HistoryItem])
@@ -437,114 +424,135 @@ def create_app(
             )
         return store.set_consumption(scan_id, body.consumed)
 
-    @app.post("/api/history/{scan_id}/retry", response_model=SavedPlateResult)
-    async def retry_scan(
-        scan_id: int,
-        image: Optional[UploadFile] = File(default=None),
-        description: Optional[str] = Form(default=None),
-        correction: Optional[str] = Form(default=None),
-    ) -> SavedPlateResult:
-        """Re-run a plate scan when the answer looks wrong.
-
-        Uses the fresh photo if the phone sends one again, otherwise the
-        saved photo. The scan keeps its id, date, and consumed choice.
-        """
+    @app.post("/api/history/{scan_id}/prediction", response_model=HistoryItem)
+    async def set_prediction(scan_id: int, body: PredictionRequest):
         scan = store.get_scan(scan_id)
         if scan is None:
             raise HTTPException(status_code=404, detail="This scan was not found.")
         if scan["kind"] != "plate":
-            raise HTTPException(
-                status_code=422,
-                detail="Only plate scans can be retried.",
-            )
-        image_input = await read_image(image) or image_from_data_url(
-            scan.get("imageDataUrl")
+            raise HTTPException(status_code=422, detail="Only plate scans can be confirmed.")
+        return store.set_prediction(scan_id, body.confirmed)
+
+    @app.post("/api/history/{scan_id}/ate-meal", response_model=SavedPlateResult)
+    async def ate_fridge_meal(scan_id: int, body: AteMealRequest):
+        """Log a fridge meal idea as eaten, so it counts in Dashboard."""
+        scan = store.get_scan(scan_id)
+        if scan is None:
+            raise HTTPException(status_code=404, detail="This scan was not found.")
+        if scan["kind"] != "fridge":
+            raise HTTPException(status_code=422, detail="Only fridge meals can be logged this way.")
+        meals = scan["result"].get("meals") or []
+        if body.mealIndex >= len(meals):
+            raise HTTPException(status_code=422, detail="This meal was not found.")
+        meal = meals[body.mealIndex]
+        day = clean_local_date(body.localDate)
+        result = {
+            "isFood": True, "title": meal.get("name", "Fridge meal"),
+            "verdict": "Cooked from your fridge meal idea. Only calories and protein were estimated for this meal.",
+            "score": 0, "calories": meal.get("calories", 0),
+            "protein": meal.get("protein", 0), "carbs": 0, "fat": 0,
+            "fibre": 0, "sugar": 0,
+            "foods": [{"name": meal.get("name", "Meal"), "portion": "1 serving",
+                       "note": "From fridge meal idea",
+                       "calories": meal.get("calories", 0),
+                       "protein": meal.get("protein", 0)}],
+            "quantityAnalysis": None,
+            "goodPoints": [meal["whyGood"]] if meal.get("whyGood") else [],
+            "tips": [], "swaps": [], "predictionConfirmed": True,
+        }
+        new_id, created_at = store.insert_scan(
+            kind="plate", local_date=day, title=result["title"],
+            calories=result["calories"], protein=result["protein"], score=None,
+            image_data_url=scan.get("imageDataUrl"), result=result,
+            consumed=True, description="Fridge meal: " + result["title"],
         )
+        return SavedPlateResult(**result, id=new_id, localDate=day,
+                                createdAt=created_at, consumed=True)
+
+    async def _retry_inputs(scan, image, images, description, correction):
         text = (description or "").strip() or scan.get("description")
         fix = (correction or "").strip() or None
+        if scan["kind"] == "fridge":
+            image_inputs = await read_images(image, images, max_count=3)
+            if not image_inputs:
+                saved = image_from_data_url(scan.get("imageDataUrl"))
+                image_inputs = [saved] if saved else []
+            if not image_inputs and not text and not fix:
+                raise HTTPException(status_code=422, detail="This old fridge scan has no photo or ingredients saved. Please add fridge photos again.")
+            return image_inputs, text, fix
+        image_input = await read_image(image) or image_from_data_url(scan.get("imageDataUrl"))
         if image_input is None and not text and not fix:
-            raise HTTPException(
-                status_code=422,
-                detail="This old scan has no photo or words saved. "
-                "Please scan the plate again.",
-            )
-        result = await services.analyze_plate(
-            resolve_provider(), text, image_input, correction=fix
-        )
+            raise HTTPException(status_code=422, detail="This old scan has no photo or words saved. Please scan the plate again.")
+        return image_input, text, fix
+
+    def _save_retry(scan, result, image_input, text, fix):
+        scan_id = scan["id"]
+        if scan["kind"] == "fridge":
+            first = image_input[0] if image_input else None
+            updated = store.update_scan(
+                scan_id, title="Fridge meal ideas", calories=0, protein=0,
+                score=None, result=result.model_dump(),
+                image_data_url=first.data_url if first else None,
+                description=text, correction=fix)
+            return SavedFridgeResult(**result.model_dump(), id=scan_id,
+                localDate=updated["localDate"], createdAt=updated["createdAt"])
+        data = {**result.model_dump(), "predictionConfirmed": False}
         updated = store.update_scan(
-            scan_id,
-            title=result.title,
+            scan_id, title=result.title,
             calories=result.calories if result.isFood else 0,
             protein=result.protein if result.isFood else 0,
-            score=result.score,
-            result=result.model_dump(),
+            score=result.score, result=data,
             image_data_url=image_input.data_url if image_input else None,
-            description=text,
-            correction=fix,
-        )
-        return SavedPlateResult(
-            **result.model_dump(),
-            id=scan_id,
-            localDate=updated["localDate"],
-            createdAt=updated["createdAt"],
-            consumed=updated["consumed"],
-        )
+            description=text, correction=fix)
+        return SavedPlateResult(**data, id=scan_id,
+            localDate=updated["localDate"], createdAt=updated["createdAt"],
+            consumed=updated["consumed"])
 
+    @app.post("/api/history/{scan_id}/retry")
+    async def retry_scan(
+        scan_id: int,
+        image: Optional[UploadFile] = File(default=None),
+        images: list[UploadFile] = File(default=[]),
+        description: Optional[str] = Form(default=None),
+        correction: Optional[str] = Form(default=None),
+    ):
+        """Re-run a plate or fridge scan when the prediction looks wrong."""
+        scan = store.get_scan(scan_id)
+        if scan is None:
+            raise HTTPException(status_code=404, detail="This scan was not found.")
+        image_input, text, fix = await _retry_inputs(scan, image, images, description, correction)
+        if scan["kind"] == "fridge":
+            result = await services.fridge_meals(resolve_provider(), text, images=image_input, correction=fix)
+        else:
+            result = await services.analyze_plate(resolve_provider(), text, image_input, correction=fix)
+        return _save_retry(scan, result, image_input, text, fix)
 
     @app.post("/api/history/{scan_id}/retry/stream")
     async def retry_scan_stream(
         scan_id: int,
         image: Optional[UploadFile] = File(default=None),
+        images: list[UploadFile] = File(default=[]),
         description: Optional[str] = Form(default=None),
         correction: Optional[str] = Form(default=None),
     ):
         scan = store.get_scan(scan_id)
         if scan is None:
             raise HTTPException(status_code=404, detail="This scan was not found.")
-        if scan["kind"] != "plate":
-            raise HTTPException(
-                status_code=422, detail="Only plate scans can be retried."
-            )
-        image_input = await read_image(image) or image_from_data_url(
-            scan.get("imageDataUrl")
-        )
-        text = (description or "").strip() or scan.get("description")
-        fix = (correction or "").strip() or None
-        if image_input is None and not text and not fix:
-            raise HTTPException(
-                status_code=422,
-                detail="This old scan has no photo or words saved. "
-                "Please scan the plate again.",
-            )
+        image_input, text, fix = await _retry_inputs(scan, image, images, description, correction)
         provider = resolve_provider()
-
-        def save_retry(result) -> SavedPlateResult:
-            updated = store.update_scan(
-                scan_id, title=result.title,
-                calories=result.calories if result.isFood else 0,
-                protein=result.protein if result.isFood else 0,
-                score=result.score, result=result.model_dump(),
-                image_data_url=image_input.data_url if image_input else None,
-                description=text, correction=fix,
-            )
-            return SavedPlateResult(
-                **result.model_dump(), id=scan_id,
-                localDate=updated["localDate"],
-                createdAt=updated["createdAt"],
-                consumed=updated["consumed"],
-            )
-
-        return streaming_response(
-            services.analyze_plate_stream(provider, text, image_input, correction=fix),
-            save_retry,
-        )
+        if scan["kind"] == "fridge":
+            events = services.fridge_meals_stream(provider, text, images=image_input, correction=fix)
+        else:
+            events = services.analyze_plate_stream(provider, text, image_input, correction=fix)
+        return streaming_response(events, lambda result: _save_retry(scan, result, image_input, text, fix))
 
     @app.get("/api/dashboard", response_model=DashboardSummary)
     async def dashboard(local_date: Optional[str] = Query(default=None)):
         day = clean_local_date(local_date)
-        return DashboardSummary(
-            **store.dashboard(day), goals=Goals(**store.get_goals())
-        )
+        data = store.dashboard(day)
+        goals = Goals(**store.get_goals())
+        data["caloriesLeft"] = max(0.0, goals.calories - data["today"]["calories"])
+        return DashboardSummary(**data, goals=goals)
 
     @app.delete("/api/history/{scan_id}")
     async def delete_history(scan_id: int):

@@ -77,10 +77,12 @@ async def fridge_meals(
     ingredients: Optional[str],
     image: Optional[ImageInput] = None,
     images: Optional[list[ImageInput]] = None,
+    correction: Optional[str] = None,
 ) -> FridgeResult:
     all_images = normalize_images(image, images)
     prompt = prompts.fridge_prompt(
-        ingredients, has_image=bool(all_images), image_count=len(all_images)
+        ingredients, has_image=bool(all_images), image_count=len(all_images),
+        correction=correction,
     )
     return await _call_and_validate(
         provider, prompt, schema=FridgeResult, images=all_images
@@ -149,10 +151,12 @@ async def fridge_meals_stream(
     ingredients: Optional[str],
     image: Optional[ImageInput] = None,
     images: Optional[list[ImageInput]] = None,
+    correction: Optional[str] = None,
 ) -> AsyncIterator[tuple[str, object]]:
     all_images = normalize_images(image, images)
     prompt = prompts.fridge_prompt(
-        ingredients, has_image=bool(all_images), image_count=len(all_images)
+        ingredients, has_image=bool(all_images), image_count=len(all_images),
+        correction=correction,
     )
     async for event in _stream_and_validate(
         provider, prompt, schema=FridgeResult, images=all_images

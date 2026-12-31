@@ -416,7 +416,7 @@ def test_dashboard_weekly_aggregation(client: TestClient):
     assert dash["weekCalories"] == 1200
     assert dash["weekProtein"] == 50
     assert dash["weekMeals"] == 2
-    assert dash["averageCalories"] == pytest.approx(1200 / 7)
+    assert dash["averageCalories"] == pytest.approx(600)  # average on logged days
     assert dash["goals"] == {"calories": 2000.0, "protein": 80.0}
 
 
@@ -667,9 +667,10 @@ def test_retry_errors(client: TestClient):
     fridge = client.post(
         "/api/fridge-meals", data={"ingredients": "eggs"}
     ).json()
+    # Fridge retry is now supported (ingredients wrong -> correct it).
     assert client.post(
         f"/api/history/{fridge['id']}/retry", data={}
-    ).status_code == 422
+    ).status_code == 200
 
 
 # ------------------------------------------------------- speech to text
@@ -823,3 +824,71 @@ def test_provider_stream_parses_sse_pieces():
         return [piece async for piece in provider.stream_complete("s", "u")]
 
     assert "".join(asyncio.run(collect())) == '{"ok": true}'
+
+
+# --- UX fixes: prediction save, fridge correction, ate meal, dashboard ---
+
+def test_prediction_confirmed_is_saved(client: TestClient):
+    created = client.post("/api/analyze-plate", data={"description": "dal"}).json()
+    assert created["predictionConfirmed"] is False
+    marked = client.post(f"/api/history/{created['id']}/prediction", json={"confirmed": True})
+    assert marked.status_code == 200
+    assert marked.json()["result"]["predictionConfirmed"] is True
+    assert client.get("/api/history").json()[0]["result"]["predictionConfirmed"] is True
+    # Retry makes a new prediction, so confirmation resets.
+    client.post(f"/api/history/{created['id']}/retry", data={})
+    assert client.get("/api/history").json()[0]["result"]["predictionConfirmed"] is False
+    assert client.post("/api/history/9999/prediction", json={"confirmed": True}).status_code == 404
+
+
+def test_dashboard_logged_average_pending_and_calories_left(client: TestClient):
+    created = client.post("/api/analyze-plate", data={"description": "thali", "local_date": "2026-12-31"}).json()
+    dash = client.get("/api/dashboard", params={"local_date": "2026-12-31"}).json()
+    assert dash["pendingMeals"] == 1
+    assert dash["caloriesLeft"] == 2000
+    assert dash["loggedDays"] == 0
+    client.post(f"/api/history/{created['id']}/consumption", json={"consumed": True})
+    dash = client.get("/api/dashboard", params={"local_date": "2026-12-31"}).json()
+    assert dash["pendingMeals"] == 0
+    assert dash["loggedDays"] == 1
+    assert dash["averageCalories"] == 600  # logged days only, not /7
+    assert dash["caloriesLeft"] == 1400
+
+
+def test_fridge_retry_with_correction_and_ate_meal(client: TestClient):
+    fridge = client.post("/api/fridge-meals", data={"ingredients": "eggs, spinach", "local_date": "2026-12-31"}).json()
+    retried = client.post(f"/api/history/{fridge['id']}/retry", data={"correction": "no spinach, only eggs and paneer"})
+    assert retried.status_code == 200
+    assert retried.json()["id"] == fridge["id"]
+    assert retried.json()["meals"][0]["name"] == "Spinach Egg Bhurji"
+    history = client.get("/api/history").json()
+    assert len(history) == 1 and history[0]["kind"] == "fridge"
+    assert history[0]["correction"] == "no spinach, only eggs and paneer"
+    # I ate this meal: logs a consumed plate scan counted in dashboard.
+    ate = client.post(f"/api/history/{fridge['id']}/ate-meal", json={"mealIndex": 0, "localDate": "2026-12-31"})
+    assert ate.status_code == 200
+    assert ate.json()["consumed"] is True
+    assert ate.json()["calories"] == 280
+    dash = client.get("/api/dashboard", params={"local_date": "2026-12-31"}).json()
+    assert dash["today"]["calories"] == 280 and dash["today"]["meals"] == 1
+    assert client.post(f"/api/history/{fridge['id']}/ate-meal", json={"mealIndex": 9}).status_code == 422
+
+
+def test_ux_ui_markers(client: TestClient):
+    html = client.get("/").text
+    assert "Food predicted correctly" not in html  # rendered by JS
+    assert "Add anything photo may miss" in html
+    assert "Take photo" in html and "Choose photo" in html
+    assert "Tap Speak, talk, tap Stop. Words will come in the box." in html
+    assert "checked together" in html
+    assert 'data-shortcut="scan"' in html
+    # Today/goals moved out of History into Dashboard.
+    history_section = html.split('id="view-history"')[1].split('id="view-dashboard"')[0]
+    assert "today-calories" not in history_section
+    assert "calorie-goal" in html.split('id="view-dashboard"')[1]
+    js = client.get("/app.js").text
+    for marker in ("See details", "Scan another plate", "Did you eat it",
+                   "I ate this meal", "Ingredients wrong", "average on logged days",
+                   "Calories left", "Scan your first plate", "Try again"):
+        assert marker in js or marker in html, marker
+    assert "letters" not in js

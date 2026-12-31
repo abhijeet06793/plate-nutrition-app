@@ -252,6 +252,16 @@ class Database:
                 return None
         return self.get_scan(scan_id)
 
+    def set_prediction(self, scan_id: int, confirmed: bool) -> Optional[dict]:
+        scan = self.get_scan(scan_id)
+        if scan is None:
+            return None
+        result = dict(scan["result"])
+        result["predictionConfirmed"] = bool(confirmed)
+        with self._connect() as conn:
+            conn.execute(self._sql("UPDATE scans SET result_json = ? WHERE id = ?"), (json.dumps(result), scan_id))
+        return self.get_scan(scan_id)
+
     def delete_scan(self, scan_id: int) -> bool:
         with self._connect() as conn:
             cursor = conn.execute(
@@ -346,6 +356,11 @@ class Database:
             })
         week_calories = sum(d["calories"] for d in days)
         week_protein = sum(d["protein"] for d in days)
+        logged_days = sum(1 for d in days if d["meals"] > 0)
+        with self._connect() as conn:
+            pending = conn.execute(self._sql(
+                "SELECT COUNT(*) AS n FROM scans WHERE kind = 'plate' "
+                "AND consumed IS NULL AND local_date = ?"), (local_date,)).fetchone()
         return {
             "localDate": local_date,
             "today": days[-1],
@@ -353,6 +368,9 @@ class Database:
             "weekCalories": week_calories,
             "weekProtein": week_protein,
             "weekMeals": sum(d["meals"] for d in days),
-            "averageCalories": week_calories / 7,
-            "averageProtein": week_protein / 7,
+            "averageCalories": week_calories / logged_days if logged_days else 0,
+            "averageProtein": week_protein / logged_days if logged_days else 0,
+            "loggedDays": logged_days,
+            "pendingMeals": int(pending["n"]),
+            "caloriesLeft": 0,
         }

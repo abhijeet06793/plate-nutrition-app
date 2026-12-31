@@ -26,6 +26,8 @@ const state = {
   lastPlateId: null,
   lastPlateFile: null,
   lastPlateDescription: '',
+  goals: { calories: 2000, protein: 80 },
+  lastFridgeId: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -124,7 +126,7 @@ async function apiStream(path, form, container, fallbackPath) {
         const words = [data.title, data.verdict].filter(Boolean).join(' — ');
         live().textContent = words
           ? `${words} …`
-          : `AI is writing your result… (${data.chars || 0} letters)`;
+          : (data.message || 'Looking at your food…');
       } else if (event === 'result') {
         result = data;
       } else if (event === 'error') {
@@ -160,17 +162,19 @@ async function shrinkPhoto(file, maxSide = 1280, quality = 0.8) {
   }
 }
 
-function setupPhoto({ input, preview, label, removeButton, retakeButton, stateKey, status }) {
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0];
+function setupPhoto({ input, extraInputs = [], preview, label, removeButton, retakeButton, stateKey, status }) {
+  const allInputs = [input, ...extraInputs.filter(Boolean)];
+  allInputs.forEach((item) => item.addEventListener('change', async () => {
+    const sourceInput = item;
+    const file = sourceInput.files?.[0];
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      input.value = '';
+      sourceInput.value = '';
       setStatus(status, 'Please use a JPG, PNG, or WebP photo.', true);
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
-      input.value = '';
+      sourceInput.value = '';
       setStatus(status, 'This photo is too big. Please use a photo under 8 MB.', true);
       return;
     }
@@ -182,11 +186,11 @@ function setupPhoto({ input, preview, label, removeButton, retakeButton, stateKe
     removeButton.hidden = false;
     if (retakeButton) retakeButton.hidden = false;
     setStatus(status, 'Photo is ready.');
-  });
+  }));
 
   function clearPhoto() {
     state[stateKey] = null;
-    input.value = '';
+    allInputs.forEach((item) => { item.value = ''; });
     preview.removeAttribute('src');
     preview.hidden = true;
     label.hidden = false;
@@ -234,9 +238,23 @@ function dedupePoints(items, seen) {
   return (items || []).filter((item) => !isRepeat(item, seen));
 }
 
-function macroHtml(label, value, unit, max) {
-  const width = Math.max(0, Math.min(100, ((Number(value) || 0) / max) * 100));
-  return `<div class="macro"><strong>${formatNumber(value)}${unit}</strong><span>${label}</span><div class="bar"><span style="width:${width}%"></span></div></div>`;
+function macroHtml(label, value, unit, goal) {
+  if (!goal) {
+    return `<div class="macro"><strong>${formatNumber(value)}${unit}</strong><span>${label}</span></div>`;
+  }
+  const width = Math.max(0, Math.min(100, ((Number(value) || 0) / goal) * 100));
+  return `<div class="macro"><strong>${formatNumber(value)}${unit}</strong><span>${label} of ${formatNumber(goal)}${unit} daily goal</span><div class="bar"><span style="width:${width}%"></span></div></div>`;
+}
+
+function scoreLabel(score) {
+  const value = Number(score) || 0;
+  if (value >= 75) return 'Good';
+  if (value >= 55) return 'Okay';
+  return 'Needs balance';
+}
+
+function errorCardHtml(message, kind) {
+  return `<article class="result-card error-card"><h2>Something went wrong</h2><p>${escapeHtml(message)}</p><p class="small">Your photo and words are still ready above.</p><button type="button" class="primary-button" data-error-retry="${escapeHtml(kind)}">Try again</button></article>`;
 }
 
 // ------------------------------------------------------ consumed or not
@@ -251,9 +269,6 @@ function consumedBadge(consumed) {
 
 function consumptionHtml(result) {
   if (!result.id) return '';
-  const warning = Number(result.calories) > 500
-    ? `<p class="calorie-warning">This is more than 500 calories (${formatNumber(result.calories)} calories). Eat slowly, or eat only some of it.</p>`
-    : '';
   const chosen = result.consumed === true
     ? '<p class="consumed-note">Added to your dashboard.</p>'
     : result.consumed === false
@@ -261,8 +276,7 @@ function consumptionHtml(result) {
       : '';
   return `
     <div class="consumption-box" id="consumption-${escapeHtml(result.id)}">
-      ${warning}
-      <h3>Are you eating this?</h3>
+      <h3>Did you eat it?</h3>
       <div class="consumption-buttons">
         <button type="button" class="eat-button ${result.consumed === true ? 'selected' : ''}" data-eat="${escapeHtml(result.id)}" data-consumed="true">Yes, I ate it</button>
         <button type="button" class="eat-button not ${result.consumed === false ? 'selected' : ''}" data-eat="${escapeHtml(result.id)}" data-consumed="false">No, not eating</button>
@@ -307,19 +321,43 @@ function quantityHtml(result) {
 function retryHtml(result, context) {
   if (!result.id || !context) return '';
   const key = `${context}-${result.id}`;
+  const confirmed = result.predictionConfirmed
+    ? '<p class="predicted-ok">Great, food predicted correctly.</p>' : '';
   return `
     <div class="retry-box">
       <h3>Food predicted correctly?</h3>
+      ${confirmed}
       <div class="retry-buttons three">
-        <button type="button" class="retry-button yes" data-predicted-yes="${escapeHtml(key)}">Yes, correct</button>
+        ${result.predictionConfirmed ? '' : `<button type="button" class="retry-button yes" data-predicted-yes="${escapeHtml(key)}" data-scan-id="${escapeHtml(result.id)}">Yes, correct</button>`}
         <button type="button" class="retry-button" data-retry="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}">Retry</button>
         <button type="button" class="retry-button correct" data-correct-toggle="${escapeHtml(key)}">Correct it</button>
       </div>
       <div class="correction-box" id="correction-${escapeHtml(key)}" hidden>
         <label class="field-label" for="correction-text-${escapeHtml(key)}">Type or speak the correct food</label>
         <textarea id="correction-text-${escapeHtml(key)}" rows="2" placeholder="Example: 2 roti, 1 bowl dal, no rice"></textarea>
-        <div class="mic-row"><button type="button" class="mic-button" data-mic="correction-text-${escapeHtml(key)}" aria-label="Speak the correction instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Or speak the correct food.</span></div>
+        <div class="mic-row"><button type="button" class="mic-button" data-mic="correction-text-${escapeHtml(key)}" aria-label="Speak the correction instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap Speak, talk, tap Stop. Words will come in the box.</span></div>
         <button type="button" class="primary-button correction-submit" data-correct-submit="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}" data-key="${escapeHtml(key)}">Scan again with correction</button>
+      </div>
+      <p class="status retry-status" role="status" aria-live="polite"></p>
+    </div>`;
+}
+
+function fridgeRetryHtml(result, context) {
+  const fridgeId = result.id;
+  if (!fridgeId || !context) return '';
+  const key = `${context}-fridge-${fridgeId}`;
+  return `
+    <div class="retry-box">
+      <h3>Ingredients wrong?</h3>
+      <div class="retry-buttons">
+        <button type="button" class="retry-button" data-retry="${escapeHtml(fridgeId)}" data-context="${escapeHtml(context)}" data-kind="fridge">Retry</button>
+        <button type="button" class="retry-button correct" data-correct-toggle="${escapeHtml(key)}">Correct it</button>
+      </div>
+      <div class="correction-box" id="correction-${escapeHtml(key)}" hidden>
+        <label class="field-label" for="correction-text-${escapeHtml(key)}">Type or speak the correct ingredients</label>
+        <textarea id="correction-text-${escapeHtml(key)}" rows="2" placeholder="Example: no spinach, only eggs and paneer"></textarea>
+        <div class="mic-row"><button type="button" class="mic-button" data-mic="correction-text-${escapeHtml(key)}" aria-label="Speak the correction instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap Speak, talk, tap Stop. Words will come in the box.</span></div>
+        <button type="button" class="primary-button correction-submit" data-correct-submit="${escapeHtml(fridgeId)}" data-context="${escapeHtml(context)}" data-kind="fridge" data-key="${escapeHtml(key)}">Check again with correction</button>
       </div>
       <p class="status retry-status" role="status" aria-live="polite"></p>
     </div>`;
@@ -327,12 +365,8 @@ function retryHtml(result, context) {
 
 function plateResultHtml(result, context = '', options = {}) {
   if (!result.isFood) {
-    return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2>${retryHtml(result, context)}<p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p></article>`;
+    return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2>${retryHtml(result, context)}<p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p>${context === 'scan' ? '<button type="button" class="secondary-button" data-scan-another>Scan another plate</button>' : ''}</article>`;
   }
-
-  // One clear place for each thing: foods live inside Quantity
-  // analysis. The separate foods list only shows for old results
-  // that have no quantity data, so nothing repeats.
   const quantity = quantityHtml(result);
   const foods = quantity ? '' : `
       <h3>Foods in your plate</h3>
@@ -341,8 +375,6 @@ function plateResultHtml(result, context = '', options = {}) {
           <div><strong>${escapeHtml(food.name)}</strong><p>${escapeHtml(food.portion)}${food.note ? ` · ${escapeHtml(food.note)}` : ''}</p></div>
           <div class="food-numbers">${formatNumber(food.calories)} cal<br><span class="small">${formatNumber(food.protein)}g protein</span></div>
         </li>`).join('')}</ul>`;
-
-  // Good points, tips and swaps must not repeat each other or verdict.
   const seen = [];
   isRepeat(result.verdict, seen);
   const goodPoints = dedupePoints(result.goodPoints, seen);
@@ -351,36 +383,43 @@ function plateResultHtml(result, context = '', options = {}) {
     (swap) => !isRepeat(`${swap.tryThis} ${swap.why}`, seen));
   const swapsHtml = swaps.map((swap) => `
     <div class="swap"><strong>Instead of ${escapeHtml(swap.instead)}, try ${escapeHtml(swap.tryThis)}.</strong><p>${escapeHtml(swap.why)}</p></div>`).join('');
-
-  const detailsOnly = options.detailsOnly;
-  return `
-    <article class="result-card">
-      ${detailsOnly ? '' : `<div class="score-row">
-        <div class="score-ring" style="--score:${Number(result.score) || 0}"><div><strong>${formatNumber(result.score)}</strong><span>health score</span></div></div>
-        <div><h2>${escapeHtml(result.title)}</h2><p class="verdict">${escapeHtml(result.verdict)}</p></div>
-      </div>
-      ${retryHtml(result, context)}
-      <div class="macro-grid">
-        ${macroHtml('Calories', result.calories, '', 1000)}
-        ${macroHtml('Protein', result.protein, 'g', 60)}
-        ${macroHtml('Carbs', result.carbs, 'g', 120)}
-        ${macroHtml('Fat', result.fat, 'g', 60)}
-        ${macroHtml('Fibre', result.fibre, 'g', 20)}
-        ${macroHtml('Sugar', result.sugar, 'g', 50)}
-      </div>`}
-      ${foods}
-      ${quantity}
+  const details = `${foods}${quantity}
       ${goodPoints.length ? `<h3>Good points</h3>${listHtml(goodPoints)}` : ''}
       ${tips.length ? `<h3>Simple action tips</h3>${listHtml(tips, true)}` : ''}
-      ${swapsHtml ? `<h3>Healthier swaps</h3>${swapsHtml}` : ''}
-      ${detailsOnly ? '' : consumptionHtml(result)}
+      ${swapsHtml ? `<h3>Healthier swaps</h3>${swapsHtml}` : ''}`;
+  if (options.detailsOnly) {
+    return `<article class="result-card details-card">${details}</article>`;
+  }
+  const warning = Number(result.calories) > 500
+    ? `<p class="calorie-warning">This is more than 500 calories (${formatNumber(result.calories)} calories). Eat slowly, or eat only some of it.</p>` : '';
+  // One clear flow at the top: predicted correctly? then Did you eat it?
+  return `
+    <article class="result-card">
+      <div class="score-row">
+        <div class="score-ring" style="--score:${Number(result.score) || 0}"><div><strong>${formatNumber(result.score)}</strong><span>health score</span></div></div>
+        <div><h2>${escapeHtml(result.title)}</h2><p class="score-label">${formatNumber(result.score)}/100 · ${scoreLabel(result.score)}</p><p class="verdict">${escapeHtml(result.verdict)}</p>
+        <p class="top-numbers"><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein</p></div>
+      </div>
+      ${warning}
+      <div class="result-flow">${retryHtml(result, context)}${consumptionHtml(result)}</div>
+      <div class="macro-grid">
+        ${macroHtml('Calories', result.calories, '', state.goals.calories)}
+        ${macroHtml('Protein', result.protein, 'g', state.goals.protein)}
+        ${macroHtml('Carbs', result.carbs, 'g')}
+        ${macroHtml('Fat', result.fat, 'g')}
+        ${macroHtml('Fibre', result.fibre, 'g')}
+        ${macroHtml('Sugar', result.sugar, 'g')}
+      </div>
+      <details class="result-details"><summary>See details</summary>${details}</details>
+      ${context === 'scan' ? '<button type="button" class="secondary-button" data-scan-another>Scan another plate</button>' : ''}
     </article>`;
 }
 
-function fridgeResultHtml(result) {
+function fridgeResultHtml(result, context = '') {
+  const fridgeId = result.id;
   const meals = result.meals.map((meal, index) => `
     <article class="result-card meal-card">
-      <p class="eyebrow" style="color:#65a30d !important">Meal ${index + 1}</p>
+      <p class="eyebrow meal-eyebrow">Meal ${index + 1}</p>
       <h2>${escapeHtml(meal.name)}</h2>
       <p>${escapeHtml(meal.whyGood)}</p>
       <div class="meal-meta">
@@ -389,12 +428,11 @@ function fridgeResultHtml(result) {
         <div><strong>${formatNumber(meal.protein)}g</strong><span>protein</span></div>
       </div>
       ${meal.ingredientsUsed.length ? `<p class="ingredient-line"><strong>Uses:</strong> ${meal.ingredientsUsed.map(escapeHtml).join(', ')}</p>` : ''}
-      <h3>Easy steps</h3>
-      ${listHtml(meal.steps, true)}
+      <details><summary>Easy steps</summary>${listHtml(meal.steps, true)}</details>
+      ${fridgeId ? `<button type="button" class="primary-button ate-meal-button" data-ate-meal="${escapeHtml(fridgeId)}" data-meal-index="${index}">I ate this meal</button>` : ''}
     </article>`).join('');
-
   return `
-    ${result.ingredientsFound.length ? `<article class="result-card"><h2>Ingredients found</h2><p>${result.ingredientsFound.map(escapeHtml).join(', ')}</p>${result.note ? `<p class="muted">${escapeHtml(result.note)}</p>` : ''}</article>` : ''}
+    ${result.ingredientsFound.length ? `<article class="result-card"><h2>Ingredients found</h2><p>${result.ingredientsFound.map(escapeHtml).join(', ')}</p>${result.note ? `<p class="muted">${escapeHtml(result.note)}</p>` : ''}${fridgeRetryHtml(result, context)}</article>` : fridgeRetryHtml(result, context)}
     ${meals}`;
 }
 
@@ -428,7 +466,7 @@ async function analyzePlate() {
     $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     loadHistory(); // refresh Today + History from the backend
   } catch (error) {
-    $('#plate-result').innerHTML = '';
+    $('#plate-result').innerHTML = errorCardHtml(error.message, 'plate');
     setStatus('#scan-status', error.message, true);
   } finally {
     button.disabled = false;
@@ -457,12 +495,13 @@ async function getFridgeMeals() {
   setStatus('#fridge-status', 'The AI is checking your ingredients. This can take a little time.');
   try {
     const result = await apiStream('/api/fridge-meals/stream', form, $('#fridge-result'), '/api/fridge-meals');
-    $('#fridge-result').innerHTML = fridgeResultHtml(result);
+    state.lastFridgeId = result.id;
+    $('#fridge-result').innerHTML = fridgeResultHtml(result, 'fridge');
     setStatus('#fridge-status', 'Done. Your meal ideas are saved in History.');
     $('#fridge-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     loadHistory();
   } catch (error) {
-    $('#fridge-result').innerHTML = '';
+    $('#fridge-result').innerHTML = errorCardHtml(error.message, 'fridge');
     setStatus('#fridge-status', error.message, true);
   } finally {
     button.disabled = false;
@@ -475,59 +514,66 @@ async function getFridgeMeals() {
 
 function historyItemHtml(item) {
   const date = new Date(item.createdAt);
-  const when = Number.isNaN(date.getTime()) ? item.localDate : date.toLocaleString();
+  const when = Number.isNaN(date.getTime()) ? item.localDate
+    : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const image = item.imageDataUrl
-    ? `<img class="history-thumb" src="${escapeHtml(item.imageDataUrl)}" alt="Saved scan photo">`
-    : '';
-
+    ? `<img class="history-thumb compact" src="${escapeHtml(item.imageDataUrl)}" alt="Saved scan photo">` : '';
   if (item.kind === 'fridge') {
     return `
-      <article class="history-card">
+      <article class="history-card compact-card">
         <div class="history-top"><div><h3>Fridge meal ideas</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
         ${image}
         <p>${item.result.meals.map((meal) => escapeHtml(meal.name)).join(' · ')}</p>
-        <details><summary>See meals and steps</summary>${fridgeResultHtml(item.result)}</details>
+        <details><summary>See meals and steps</summary>${fridgeResultHtml({ ...item.result, id: item.id }, 'history')}</details>
       </article>`;
   }
-
-  const result = item.result;
+  const result = { ...item.result, id: item.id, consumed: item.consumed };
+  const pending = item.consumed === null;
+  const flow = `<div class="result-flow">${retryHtml(result, 'history')}${consumptionHtml(result)}</div>`;
   return `
-    <article class="history-card">
+    <article class="history-card compact-card">
       <div class="history-top"><div><h3>${escapeHtml(result.title)}</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
       ${image}
-      <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 ${consumedBadge(item.consumed)}</p>
-      ${retryHtml({ ...result, id: item.id }, 'history')}
-      ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
-      <details><summary>See full result</summary>${plateResultHtml(result, '', { detailsOnly: true })}</details>
+      <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 · ${scoreLabel(result.score)} ${consumedBadge(item.consumed)}</p>
+      ${pending ? flow : ''}
+      <details><summary>See full result</summary>${pending ? '' : flow}${plateResultHtml(result, '', { detailsOnly: true })}</details>
     </article>`;
+}
+
+function historyGroupLabel(localDate) {
+  if (localDate === localDateKey()) return 'Today';
+  const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
+  if (localDate === localDateKey(yesterday)) return 'Yesterday';
+  const date = new Date(`${localDate}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? localDate
+    : date.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 async function loadHistory() {
   try {
-    const [history, today, dashboard] = await Promise.all([
+    const [history, dashboard] = await Promise.all([
       api('/api/history'),
-      api(`/api/today?local_date=${localDateKey()}`),
       api(`/api/dashboard?local_date=${localDateKey()}`),
     ]);
+    state.goals = dashboard.goals;
     renderDashboard(dashboard);
     loadHeroToday();
-
-    $('#today-calories').textContent = formatNumber(today.calories);
-    $('#today-protein').textContent = `${formatNumber(today.protein)}g`;
-    $('#today-meals').textContent = String(today.meals);
-    $('#calorie-goal').value = today.goals.calories;
-    $('#protein-goal').value = today.goals.protein;
-    $('#calorie-progress').style.width = `${Math.min(100, (today.calories / today.goals.calories) * 100)}%`;
-    $('#protein-progress').style.width = `${Math.min(100, (today.protein / today.goals.protein) * 100)}%`;
-    $('#calorie-progress-text').textContent = `${formatNumber(today.calories)} / ${formatNumber(today.goals.calories)}`;
-    $('#protein-progress-text').textContent = `${formatNumber(today.protein)}g / ${formatNumber(today.goals.protein)}g`;
-
-    $('#history-list').innerHTML = history.length
-      ? history.map(historyItemHtml).join('')
-      : '<div class="card empty"><h3>No scans yet</h3><p>Your first real plate or fridge scan will come here.</p></div>';
-
+    $('#calorie-goal').value = dashboard.goals.calories;
+    $('#protein-goal').value = dashboard.goals.protein;
+    if (!history.length) {
+      $('#history-list').innerHTML = '<div class="card empty"><h3>No scans yet</h3><p>Your first real plate or fridge scan will come here.</p><button type="button" class="primary-button" data-scan-first>Scan your first plate</button></div>';
+    } else {
+      let lastGroup = '';
+      $('#history-list').innerHTML = history.map((item) => {
+        const group = historyGroupLabel(item.localDate);
+        const heading = group !== lastGroup ? `<h3 class="history-group">${escapeHtml(group)}</h3>` : '';
+        lastGroup = group;
+        return heading + historyItemHtml(item);
+      }).join('');
+    }
     document.querySelectorAll('[data-delete]').forEach((button) => {
       button.addEventListener('click', async () => {
+        if (!window.confirm('Delete this scan? This cannot be undone.')) return;
         await api(`/api/history/${button.dataset.delete}`, { method: 'DELETE' });
         loadHistory();
       });
@@ -542,6 +588,7 @@ function renderDashboard(dashboard) {
   $('#dash-today-calories').textContent = formatNumber(dashboard.today.calories);
   $('#dash-today-protein').textContent = `${formatNumber(dashboard.today.protein)}g`;
   $('#dash-today-meals').textContent = String(dashboard.today.meals);
+  $('#calories-left').textContent = formatNumber(dashboard.caloriesLeft ?? Math.max(0, dashboard.goals.calories - dashboard.today.calories));
   $('#dash-calorie-progress').style.width = `${Math.min(100, (dashboard.today.calories / dashboard.goals.calories) * 100)}%`;
   $('#dash-protein-progress').style.width = `${Math.min(100, (dashboard.today.protein / dashboard.goals.protein) * 100)}%`;
   $('#dash-calorie-progress-text').textContent = `${formatNumber(dashboard.today.calories)} / ${formatNumber(dashboard.goals.calories)}`;
@@ -549,14 +596,19 @@ function renderDashboard(dashboard) {
   $('#week-calories').textContent = formatNumber(dashboard.weekCalories);
   $('#week-average').textContent = formatNumber(Math.round(dashboard.averageCalories));
   $('#week-protein').textContent = `${formatNumber(dashboard.weekProtein)}g`;
-
-  const max = Math.max(1, ...dashboard.days.map((day) => day.calories));
+  const pending = dashboard.pendingMeals || 0;
+  $('#pending-reminder').innerHTML = pending
+    ? `<p class="pending-banner">${pending} meal${pending > 1 ? 's' : ''} waiting: did you eat ${pending > 1 ? 'them' : 'it'}? Check History or your scan result.</p>` : '';
+  $('#dashboard-empty').innerHTML = dashboard.weekMeals === 0 && !pending
+    ? '<div class="empty-inline"><p>No meal counted yet this week.</p><button type="button" class="primary-button" data-scan-first>Scan your first plate</button></div>' : '';
+  const max = Math.max(1, dashboard.goals.calories, ...dashboard.days.map((day) => day.calories));
+  const goalHeight = Math.min(100, (dashboard.goals.calories / max) * 100);
   $('#week-chart').innerHTML = dashboard.days.map((day) => {
     const date = new Date(`${day.localDate}T00:00:00`);
     const label = date.toLocaleDateString(undefined, { weekday: 'short' });
     const height = Math.max(3, (day.calories / max) * 100);
     const todayClass = day.localDate === dashboard.localDate ? ' today' : '';
-    return `<div class="week-day${todayClass}"><span class="week-value">${formatNumber(day.calories)}</span><div class="week-bar-wrap"><span class="week-bar" style="height:${height}%"></span></div><span class="week-label">${escapeHtml(label)}</span></div>`;
+    return `<div class="week-day${todayClass}"><span class="week-value">${formatNumber(day.calories)}</span><div class="week-bar-wrap"><span class="goal-marker" style="bottom:${goalHeight}%" title="Daily goal ${formatNumber(dashboard.goals.calories)} calories"></span><span class="week-bar" style="height:${height}%"></span></div><span class="week-label">${escapeHtml(label)}</span></div>`;
   }).join('');
 }
 
@@ -565,13 +617,16 @@ function renderDashboard(dashboard) {
 // A correction text is trusted over the photo by the model.
 async function retryScan(scanId, correction, button) {
   const context = button.dataset.context || '';
+  const kind = button.dataset.kind || 'plate';
   const card = button.closest('article');
   const message = correction
     ? 'Scanning again with your correction…'
     : 'Scanning again…';
   // Refresh the page area: old answer goes off first, loading shows,
   // then the new answer comes in the same place.
-  if (context === 'history' && card) {
+  if (kind === 'fridge' && context !== 'history') {
+    showLoading($('#fridge-result'), message);
+  } else if (context === 'history' && card) {
     card.innerHTML = `<div class="loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${message}</p><p class="stream-live" aria-live="polite"></p></div>`;
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else {
@@ -586,9 +641,15 @@ async function retryScan(scanId, correction, button) {
   if (correction) form.append('correction', correction);
   button.disabled = true;
   try {
-    const streamBox = context === 'history' && card ? card : $('#plate-result');
+    const streamBox = kind === 'fridge' && context !== 'history' ? $('#fridge-result')
+      : context === 'history' && card ? card : $('#plate-result');
     const result = await apiStream(`/api/history/${scanId}/retry/stream`, form, streamBox, `/api/history/${scanId}/retry`);
-    if (context !== 'history' || String(state.lastPlateId) === String(scanId)) {
+    if (kind === 'fridge') {
+      if (context !== 'history') {
+        $('#fridge-result').innerHTML = fridgeResultHtml(result, 'fridge');
+        $('#fridge-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } else if (context !== 'history' || String(state.lastPlateId) === String(scanId)) {
       $('#plate-result').innerHTML = plateResultHtml(result, 'scan');
       $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -597,8 +658,13 @@ async function retryScan(scanId, correction, button) {
       : 'Done. Food prediction updated.');
     loadHistory();
   } catch (error) {
-    if (context !== 'history') $('#plate-result').innerHTML = '';
-    setStatus('#scan-status', error.message, true);
+    if (kind === 'fridge' && context !== 'history') {
+      $('#fridge-result').innerHTML = errorCardHtml(error.message, 'fridge');
+      setStatus('#fridge-status', error.message, true);
+    } else {
+      if (context !== 'history') $('#plate-result').innerHTML = errorCardHtml(error.message, 'plate');
+      setStatus('#scan-status', error.message, true);
+    }
     loadHistory(); // restore history card if retry failed there
   } finally {
     button.disabled = false;
@@ -762,7 +828,72 @@ function finishSpeechOnly(button) {
 
 // One click handler for consumed choice, Retry, and Correct it buttons,
 // in the scan result and in History.
+function switchView(view) {
+  document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item.dataset.view === view));
+  document.querySelectorAll('.view').forEach((item) => {
+    item.classList.toggle('active', item.id === `view-${view}`);
+  });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function clearPlateScan() {
+  state.plateFile = null;
+  state.lastPlateId = null;
+  state.lastPlateFile = null;
+  state.lastPlateDescription = '';
+  $('#plate-photo').value = '';
+  const library = $('#plate-photo-library'); if (library) library.value = '';
+  const preview = $('#plate-preview');
+  preview.removeAttribute('src'); preview.hidden = true;
+  $('#plate-photo-label').hidden = false;
+  $('#remove-plate-photo').hidden = true;
+  $('#retake-plate-photo').hidden = true;
+  $('#plate-text').value = '';
+  $('#plate-result').innerHTML = '';
+  setStatus('#scan-status', 'Ready for a new plate.');
+  switchView('scan');
+}
+
 document.addEventListener('click', async (event) => {
+  const shortcut = event.target.closest('[data-shortcut]');
+  if (shortcut) {
+    if (shortcut.dataset.shortcut === 'fridge') switchView('fridge');
+    else {
+      switchView('scan');
+      if (shortcut.dataset.shortcut === 'speak') {
+        document.querySelector('[data-mic="plate-text"]')?.focus();
+        $('#plate-text').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+    return;
+  }
+  if (event.target.closest('[data-scan-another]') || event.target.closest('[data-scan-first]')) {
+    clearPlateScan();
+    return;
+  }
+  const errorRetry = event.target.closest('[data-error-retry]');
+  if (errorRetry) {
+    if (errorRetry.dataset.errorRetry === 'fridge') getFridgeMeals();
+    else analyzePlate();
+    return;
+  }
+  const ateMeal = event.target.closest('[data-ate-meal]');
+  if (ateMeal) {
+    ateMeal.disabled = true;
+    try {
+      const logged = await api(`/api/history/${ateMeal.dataset.ateMeal}/ate-meal`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mealIndex: Number(ateMeal.dataset.mealIndex), localDate: localDateKey() }),
+      });
+      ateMeal.textContent = `Added to dashboard: ${logged.title}`;
+      setStatus('#fridge-status', 'Added to your dashboard.');
+      loadHistory();
+    } catch (error) {
+      ateMeal.disabled = false;
+      setStatus('#fridge-status', error.message, true);
+    }
+    return;
+  }
   const micButton = event.target.closest('[data-mic]');
   if (micButton) {
     toggleRecording(micButton);
@@ -770,8 +901,23 @@ document.addEventListener('click', async (event) => {
   }
   const yesButton = event.target.closest('[data-predicted-yes]');
   if (yesButton) {
-    const box = yesButton.closest('.retry-box');
-    if (box) box.innerHTML = '<p class="predicted-ok">Great, food predicted correctly.</p>';
+    yesButton.disabled = true;
+    try {
+      await api(`/api/history/${yesButton.dataset.scanId}/prediction`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirmed: true }),
+      });
+      const box = yesButton.closest('.retry-box');
+      if (box) {
+        yesButton.remove();
+        box.querySelector('h3')?.insertAdjacentHTML('afterend', '<p class="predicted-ok">Great, food predicted correctly.</p>');
+      }
+      loadHistory();
+    } catch (error) {
+      yesButton.disabled = false;
+      const status = yesButton.closest('.retry-box')?.querySelector('.retry-status');
+      if (status) status.textContent = error.message;
+    }
     return;
   }
   const toggle = event.target.closest('[data-correct-toggle]');
@@ -868,13 +1014,7 @@ async function loadHeroToday() {
 
 function setupTabs() {
   document.querySelectorAll('.tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((item) => item.classList.toggle('active', item === tab));
-      document.querySelectorAll('.view').forEach((view) => {
-        view.classList.toggle('active', view.id === `view-${tab.dataset.view}`);
-      });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
+    tab.addEventListener('click', () => switchView(tab.dataset.view));
   });
 }
 
@@ -887,6 +1027,26 @@ function setupIngredientChips() {
       if (state.selectedIngredients.has(name)) state.selectedIngredients.delete(name);
       else state.selectedIngredients.add(name);
       chip.classList.toggle('selected', state.selectedIngredients.has(name));
+      renderSelectedIngredients();
+    });
+  });
+  renderSelectedIngredients();
+}
+
+function renderSelectedIngredients() {
+  const box = $('#selected-ingredients');
+  if (!box) return;
+  const names = [...state.selectedIngredients];
+  box.innerHTML = names.length
+    ? `<span class="small">Selected:</span> ${names.map((name) => `<button type="button" class="selected-chip" data-remove-ingredient="${escapeHtml(name)}" aria-label="Remove ${escapeHtml(name)}">${escapeHtml(name)} ×</button>`).join(' ')}`
+    : '';
+  box.querySelectorAll('[data-remove-ingredient]').forEach((button) => {
+    button.addEventListener('click', () => {
+      state.selectedIngredients.delete(button.dataset.removeIngredient);
+      document.querySelectorAll('#ingredient-chips .chip').forEach((chip) => {
+        chip.classList.toggle('selected', state.selectedIngredients.has(chip.dataset.ingredient));
+      });
+      renderSelectedIngredients();
     });
   });
 }
@@ -895,6 +1055,7 @@ setupTabs();
 setupIngredientChips();
 setupPhoto({
   input: $('#plate-photo'),
+  extraInputs: [$('#plate-photo-library')],
   preview: $('#plate-preview'),
   label: $('#plate-photo-label'),
   removeButton: $('#remove-plate-photo'),
@@ -931,11 +1092,12 @@ function renderFridgePreviews() {
 
 function setupFridgePhotos() {
   const input = $('#fridge-photo');
+  const cameraInput = $('#fridge-photo-camera');
   renderFridgePreviews();
 
-  input.addEventListener('change', async () => {
-    const picked = [...(input.files || [])];
-    input.value = '';
+  async function onFridgeFiles(sourceInput) {
+    const picked = [...(sourceInput.files || [])];
+    sourceInput.value = '';
     if (!picked.length) { fridgeReplaceIndex = null; return; }
 
     const valid = [];
@@ -983,7 +1145,9 @@ function setupFridgePhotos() {
       setStatus('#fridge-status',
         `${state.fridgeFiles.length} fridge photo${state.fridgeFiles.length > 1 ? 's are' : ' is'} ready. All photos will be checked together.`);
     }
-  });
+  }
+  input.addEventListener('change', () => onFridgeFiles(input));
+  cameraInput?.addEventListener('change', () => onFridgeFiles(cameraInput));
 
   $('#fridge-previews').addEventListener('click', (event) => {
     const remove = event.target.closest('[data-fridge-remove]');
@@ -996,7 +1160,7 @@ function setupFridgePhotos() {
     } else if (retake) {
       fridgeReplaceIndex = Number(retake.dataset.fridgeRetake);
       setStatus('#fridge-status', 'Take or choose a new photo for this one.');
-      input.click();
+      (cameraInput || input).click();
     }
   });
 
@@ -1010,6 +1174,21 @@ function setupFridgePhotos() {
   });
 }
 
+$('#take-plate-photo')?.addEventListener('click', () => $('#plate-photo').click());
+$('#choose-plate-photo')?.addEventListener('click', () => $('#plate-photo-library').click());
+$('#take-fridge-photo')?.addEventListener('click', () => $('#fridge-photo-camera').click());
+$('#choose-fridge-photo')?.addEventListener('click', () => $('#fridge-photo').click());
+$('#clear-fridge')?.addEventListener('click', () => {
+  state.fridgeFiles.forEach((file) => { if (file._previewUrl) URL.revokeObjectURL(file._previewUrl); });
+  state.fridgeFiles = [];
+  state.selectedIngredients.clear();
+  document.querySelectorAll('#ingredient-chips .chip').forEach((chip) => chip.classList.remove('selected'));
+  renderSelectedIngredients();
+  $('#fridge-text').value = '';
+  $('#fridge-result').innerHTML = '';
+  renderFridgePreviews();
+  setStatus('#fridge-status', 'Cleared. Add photos or ingredients again.');
+});
 $('#analyze-plate').addEventListener('click', analyzePlate);
 $('#get-fridge-meals').addEventListener('click', getFridgeMeals);
 $('#save-goals').addEventListener('click', saveGoals);

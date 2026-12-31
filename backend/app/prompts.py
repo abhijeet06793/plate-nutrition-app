@@ -94,7 +94,8 @@ def plate_prompt(
 
 
 def fridge_prompt(
-    ingredients: str | None, has_image: bool, image_count: int = 0
+    ingredients: str | None, has_image: bool, image_count: int = 0,
+    correction: str | None = None,
 ) -> str:
     parts = []
     count = image_count or (1 if has_image else 0)
@@ -110,6 +111,13 @@ def fridge_prompt(
         )
     if ingredients:
         parts.append(f"The person has these ingredients: {ingredients}.")
+    if correction:
+        parts.append(
+            "The person says the ingredients found last time were wrong. "
+            f'User correction (trust this over the photos): "{correction}". '
+            "Use the photos and the correction together. If the correction "
+            "says an ingredient is not there, do not use it."
+        )
     parts.append(
         "Suggest exactly 3 healthy meals that can really be made from these "
         "ingredients. Common kitchen basics like salt, oil, water and spices "
