@@ -426,3 +426,22 @@ def test_provider_all_busy_gives_simple_error():
         asyncio.run(provider.complete("sys", "user"))
     assert "free AI models are busy" in excinfo.value.message
     assert "wait 1 minute" in excinfo.value.message
+
+
+def test_provider_fallback_404_moves_to_next_model():
+    import asyncio
+    import json as _json
+    import httpx as _httpx
+
+    models = []
+
+    def handler(request):
+        model = _json.loads(request.content)["model"]
+        models.append(model)
+        if model in ("openrouter/free", "google/gemma-4-31b-it:free"):
+            return _httpx.Response(404, json={"error": "no endpoints"})
+        return _ok_response()
+
+    provider = _mock_provider(handler)
+    assert asyncio.run(provider.complete("sys", "user")) == '{"ok": true}'
+    assert models[-1] == "google/gemma-4-26b-a4b-it:free"

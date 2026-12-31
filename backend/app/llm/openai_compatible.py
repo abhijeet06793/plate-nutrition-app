@@ -126,8 +126,8 @@ class OpenAICompatibleProvider:
                         model, attempt, response.status_code,
                     )
                     if response.status_code in TRANSIENT_STATUSES or (
-                        response.status_code == 404 and model_index == 0
-                        and len(self._models_to_try()) > 1
+                        response.status_code in (400, 404)
+                        and model_index < len(self._models_to_try()) - 1
                     ):
                         last_error = LLMError(ALL_BUSY_MESSAGE, status_code=503)
                         continue
