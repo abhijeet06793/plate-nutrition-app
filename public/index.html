@@ -104,12 +104,42 @@
       <div id="history-list"></div>
     </section>
 
+    <section id="view-dashboard" class="view" aria-labelledby="dashboard-heading">
+      <div class="card">
+        <h2 id="dashboard-heading">Dashboard</h2>
+        <p class="muted">Only food you mark <strong>“Yes, I ate it”</strong> is counted here.</p>
+        <div class="today-grid">
+          <div><strong id="dash-today-calories">0</strong><span>calories today</span></div>
+          <div><strong id="dash-today-protein">0g</strong><span>protein today</span></div>
+          <div><strong id="dash-today-meals">0</strong><span>meals today</span></div>
+        </div>
+        <div class="progress-block">
+          <div class="progress-label"><span>Calories goal</span><span id="dash-calorie-progress-text"></span></div>
+          <div class="progress"><span id="dash-calorie-progress"></span></div>
+          <div class="progress-label"><span>Protein goal</span><span id="dash-protein-progress-text"></span></div>
+          <div class="progress protein"><span id="dash-protein-progress"></span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Last 7 days</h2>
+        <p class="muted">Calories you ate each day.</p>
+        <div id="week-chart" class="week-chart" aria-label="Calories for the last 7 days"></div>
+        <div class="today-grid">
+          <div><strong id="week-calories">0</strong><span>calories in 7 days</span></div>
+          <div><strong id="week-average">0</strong><span>average per day</span></div>
+          <div><strong id="week-protein">0g</strong><span>protein in 7 days</span></div>
+        </div>
+      </div>
+    </section>
+
     <p class="disclaimer">Nutrition numbers from a photo or words are a close guess. They are not a medical report.</p>
   </main>
 
   <nav class="tab-bar" aria-label="App sections">
     <button type="button" class="tab active" data-view="scan"><span>📷</span>Scan Plate</button>
     <button type="button" class="tab" data-view="fridge"><span>🥦</span>Fridge</button>
+    <button type="button" class="tab" data-view="dashboard"><span>📊</span>Dashboard</button>
     <button type="button" class="tab" data-view="history"><span>🕘</span>History</button>
   </nav>
 

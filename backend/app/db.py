@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -64,6 +64,7 @@ class Database:
             else "INTEGER PRIMARY KEY AUTOINCREMENT"
         )
         number = "DOUBLE PRECISION" if self.is_postgres else "REAL"
+        consumed_column = "BOOLEAN DEFAULT TRUE" if self.is_postgres else "INTEGER DEFAULT 1"
         with self._connect() as conn:
             conn.execute(
                 f"""
@@ -77,10 +78,27 @@ class Database:
                     protein {number} NOT NULL DEFAULT 0,
                     score {number},
                     image_data_url TEXT,
-                    result_json TEXT NOT NULL
+                    result_json TEXT NOT NULL,
+                    consumed {consumed_column}
                 )
                 """
             )
+            # Migration for databases made before the consumed column:
+            # old scans count as consumed (their old behaviour), new
+            # plate scans are inserted with consumed = NULL (not chosen).
+            if self.is_postgres:
+                conn.execute(
+                    "ALTER TABLE scans ADD COLUMN IF NOT EXISTS "
+                    "consumed BOOLEAN DEFAULT TRUE"
+                )
+            else:
+                columns = {
+                    row[1] for row in conn.execute("PRAGMA table_info(scans)")
+                }
+                if "consumed" not in columns:
+                    conn.execute(
+                        "ALTER TABLE scans ADD COLUMN consumed INTEGER DEFAULT 1"
+                    )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS settings (
@@ -103,17 +121,23 @@ class Database:
         score: Optional[float],
         image_data_url: Optional[str],
         result: dict,
+        consumed: Optional[bool] = None,
     ) -> tuple[int, str]:
         """Save one result. Returns (new id, created_at ISO time)."""
         created_at = datetime.now(timezone.utc).isoformat()
         query = """
             INSERT INTO scans (kind, local_date, created_at, title, calories,
-                               protein, score, image_data_url, result_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               protein, score, image_data_url, result_json,
+                               consumed)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
+        # Postgres wants a real bool, SQLite wants 1/0. None = not chosen.
+        consumed_value = consumed if self.is_postgres else (
+            None if consumed is None else int(consumed)
+        )
         values = (
             kind, local_date, created_at, title, calories, protein,
-            score, image_data_url, json.dumps(result),
+            score, image_data_url, json.dumps(result), consumed_value,
         )
         with self._connect() as conn:
             if self.is_postgres:
@@ -130,17 +154,39 @@ class Database:
                 self._sql("SELECT * FROM scans ORDER BY id DESC LIMIT ?"),
                 (limit,),
             ).fetchall()
-        return [
-            {
-                "id": row["id"],
-                "kind": row["kind"],
-                "localDate": row["local_date"],
-                "createdAt": row["created_at"],
-                "imageDataUrl": row["image_data_url"],
-                "result": json.loads(row["result_json"]),
-            }
-            for row in rows
-        ]
+        return [self._history_item(row) for row in rows]
+
+    @staticmethod
+    def _history_item(row) -> dict:
+        consumed = row["consumed"]
+        return {
+            "id": row["id"],
+            "kind": row["kind"],
+            "localDate": row["local_date"],
+            "createdAt": row["created_at"],
+            "imageDataUrl": row["image_data_url"],
+            # True = ate it, False = not eating, None = not chosen yet.
+            "consumed": None if consumed is None else bool(consumed),
+            "result": json.loads(row["result_json"]),
+        }
+
+    def get_scan(self, scan_id: int) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute(
+                self._sql("SELECT * FROM scans WHERE id = ?"), (scan_id,)
+            ).fetchone()
+        return self._history_item(row) if row is not None else None
+
+    def set_consumption(self, scan_id: int, consumed: bool) -> Optional[dict]:
+        value = consumed if self.is_postgres else int(consumed)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                self._sql("UPDATE scans SET consumed = ? WHERE id = ?"),
+                (value, scan_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+        return self.get_scan(scan_id)
 
     def delete_scan(self, scan_id: int) -> bool:
         with self._connect() as conn:
@@ -182,7 +228,7 @@ class Database:
     # -------------------------------------------------------------- today
 
     def today_totals(self, local_date: str) -> dict:
-        """Calories/protein/meals from today's plate scans only."""
+        """Calories/protein/meals from today's consumed plate scans only."""
         with self._connect() as conn:
             row = conn.execute(
                 self._sql(
@@ -191,7 +237,7 @@ class Database:
                            COALESCE(SUM(protein), 0) AS protein,
                            COUNT(*) AS meals
                     FROM scans
-                    WHERE kind = 'plate' AND local_date = ?
+                    WHERE kind = 'plate' AND consumed IS TRUE AND local_date = ?
                     """
                 ),
                 (local_date,),
@@ -200,4 +246,49 @@ class Database:
             "calories": float(row["calories"]),
             "protein": float(row["protein"]),
             "meals": int(row["meals"]),
+        }
+
+
+    def dashboard(self, local_date: str) -> dict:
+        """Today + last 7 days, counting only food the user ate."""
+        end = date.fromisoformat(local_date)
+        start = end - timedelta(days=6)
+        with self._connect() as conn:
+            rows = conn.execute(
+                self._sql(
+                    """
+                    SELECT local_date,
+                           COALESCE(SUM(calories), 0) AS calories,
+                           COALESCE(SUM(protein), 0) AS protein,
+                           COUNT(*) AS meals
+                    FROM scans
+                    WHERE kind = 'plate' AND consumed IS TRUE
+                      AND local_date >= ? AND local_date <= ?
+                    GROUP BY local_date
+                    """
+                ),
+                (start.isoformat(), end.isoformat()),
+            ).fetchall()
+        by_day = {row["local_date"]: row for row in rows}
+        days = []
+        for offset in range(7):
+            day = start + timedelta(days=offset)
+            row = by_day.get(day.isoformat())
+            days.append({
+                "localDate": day.isoformat(),
+                "calories": float(row["calories"]) if row else 0.0,
+                "protein": float(row["protein"]) if row else 0.0,
+                "meals": int(row["meals"]) if row else 0,
+            })
+        week_calories = sum(d["calories"] for d in days)
+        week_protein = sum(d["protein"] for d in days)
+        return {
+            "localDate": local_date,
+            "today": days[-1],
+            "days": days,
+            "weekCalories": week_calories,
+            "weekProtein": week_protein,
+            "weekMeals": sum(d["meals"] for d in days),
+            "averageCalories": week_calories / 7,
+            "averageProtein": week_protein / 7,
         }

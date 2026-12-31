@@ -53,7 +53,7 @@ backend/
   tests/
     test_api.py      API tests (fake provider exists ONLY in tests)
 public/
-  index.html         Screens: Scan Plate / Fridge / History
+  index.html         Screens: Scan Plate / Fridge / Dashboard / History
   styles.css         Phone-first styling
   app.js             Sends photo/words to the Python API, shows answers
 requirements.txt     Python dependencies
@@ -306,6 +306,9 @@ Share -> **Add to Home Screen**. It opens like a phone app.
 
 - Nutrition numbers from a photo or words are a close guess from the
   model, not a medical report.
+- After a plate scan the app asks "Are you eating this?" Only food
+  marked "Yes, I ate it" counts in Today and the Dashboard (today +
+  last 7 days). Food over 500 calories shows a warning first.
 - History and goals are saved in Postgres when `DATABASE_URL` is set,
   else in a local SQLite file (`data/plate.db` by default).
   Photos are stored with their scan so History can show thumbnails.

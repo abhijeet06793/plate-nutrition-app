@@ -140,6 +140,39 @@ function macroHtml(label, value, unit, max) {
   return `<div class="macro"><strong>${formatNumber(value)}${unit}</strong><span>${label}</span><div class="bar"><span style="width:${width}%"></span></div></div>`;
 }
 
+// ------------------------------------------------------ consumed or not
+// After a scan we ask: are you eating this? Only "Yes, I ate it"
+// food is counted in Today and the Dashboard.
+
+function consumedBadge(consumed) {
+  if (consumed === true) return '<span class="badge badge-ate">Consumed</span>';
+  if (consumed === false) return '<span class="badge badge-not">Not consumed</span>';
+  return '<span class="badge badge-pending">Not chosen</span>';
+}
+
+function consumptionHtml(result) {
+  if (!result.id) return '';
+  const warning = Number(result.calories) > 500
+    ? `<p class="calorie-warning">⚠️ This is more than 500 calories (${formatNumber(result.calories)} calories). Eat slowly, or eat only some of it.</p>`
+    : '';
+  const chosen = result.consumed === true
+    ? '<p class="consumed-note">✅ Added to your dashboard.</p>'
+    : result.consumed === false
+      ? '<p class="consumed-note">Not added to your dashboard.</p>'
+      : '';
+  return `
+    <div class="consumption-box" id="consumption-${escapeHtml(result.id)}">
+      ${warning}
+      <h3>Are you eating this?</h3>
+      <p class="muted">Only food you ate is counted in your dashboard.</p>
+      <div class="consumption-buttons">
+        <button type="button" class="eat-button ${result.consumed === true ? 'selected' : ''}" data-eat="${escapeHtml(result.id)}" data-consumed="true">Yes, I ate it</button>
+        <button type="button" class="eat-button not ${result.consumed === false ? 'selected' : ''}" data-eat="${escapeHtml(result.id)}" data-consumed="false">No, not eating</button>
+      </div>
+      ${chosen}
+    </div>`;
+}
+
 function plateResultHtml(result) {
   if (!result.isFood) {
     return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2><p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p></article>`;
@@ -173,6 +206,7 @@ function plateResultHtml(result) {
       ${result.goodPoints.length ? `<h3>Good points</h3>${listHtml(result.goodPoints)}` : ''}
       ${result.tips.length ? `<h3>3 simple action tips</h3>${listHtml(result.tips, true)}` : ''}
       ${swaps ? `<h3>Healthier swaps</h3>${swaps}` : ''}
+      ${consumptionHtml(result)}
     </article>`;
 }
 
@@ -219,7 +253,7 @@ async function analyzePlate() {
   try {
     const result = await api('/api/analyze-plate', { method: 'POST', body: form });
     $('#plate-result').innerHTML = plateResultHtml(result);
-    setStatus('#scan-status', 'Done. Your result is saved in History.');
+    setStatus('#scan-status', 'Done. Now tell us: are you eating this?');
     $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     loadHistory(); // refresh Today + History from the backend
   } catch (error) {
@@ -286,17 +320,20 @@ function historyItemHtml(item) {
     <article class="history-card">
       <div class="history-top"><div><h3>🍽️ ${escapeHtml(result.title)}</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
       ${image}
-      <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100</p>
+      <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 ${consumedBadge(item.consumed)}</p>
+      ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
       <details><summary>See full result</summary>${plateResultHtml(result)}</details>
     </article>`;
 }
 
 async function loadHistory() {
   try {
-    const [history, today] = await Promise.all([
+    const [history, today, dashboard] = await Promise.all([
       api('/api/history'),
       api(`/api/today?local_date=${localDateKey()}`),
+      api(`/api/dashboard?local_date=${localDateKey()}`),
     ]);
+    renderDashboard(dashboard);
 
     $('#today-calories').textContent = formatNumber(today.calories);
     $('#today-protein').textContent = `${formatNumber(today.protein)}g`;
@@ -323,6 +360,59 @@ async function loadHistory() {
       `<div class="card empty"><h3>History could not load</h3><p>${escapeHtml(error.message)}</p></div>`;
   }
 }
+
+function renderDashboard(dashboard) {
+  $('#dash-today-calories').textContent = formatNumber(dashboard.today.calories);
+  $('#dash-today-protein').textContent = `${formatNumber(dashboard.today.protein)}g`;
+  $('#dash-today-meals').textContent = String(dashboard.today.meals);
+  $('#dash-calorie-progress').style.width = `${Math.min(100, (dashboard.today.calories / dashboard.goals.calories) * 100)}%`;
+  $('#dash-protein-progress').style.width = `${Math.min(100, (dashboard.today.protein / dashboard.goals.protein) * 100)}%`;
+  $('#dash-calorie-progress-text').textContent = `${formatNumber(dashboard.today.calories)} / ${formatNumber(dashboard.goals.calories)}`;
+  $('#dash-protein-progress-text').textContent = `${formatNumber(dashboard.today.protein)}g / ${formatNumber(dashboard.goals.protein)}g`;
+  $('#week-calories').textContent = formatNumber(dashboard.weekCalories);
+  $('#week-average').textContent = formatNumber(Math.round(dashboard.averageCalories));
+  $('#week-protein').textContent = `${formatNumber(dashboard.weekProtein)}g`;
+
+  const max = Math.max(1, ...dashboard.days.map((day) => day.calories));
+  $('#week-chart').innerHTML = dashboard.days.map((day) => {
+    const date = new Date(`${day.localDate}T00:00:00`);
+    const label = date.toLocaleDateString(undefined, { weekday: 'short' });
+    const height = Math.max(3, (day.calories / max) * 100);
+    const todayClass = day.localDate === dashboard.localDate ? ' today' : '';
+    return `<div class="week-day${todayClass}"><span class="week-value">${formatNumber(day.calories)}</span><div class="week-bar-wrap"><span class="week-bar" style="height:${height}%"></span></div><span class="week-label">${escapeHtml(label)}</span></div>`;
+  }).join('');
+}
+
+// One click handler for every "Yes, I ate it" / "No, not eating" button,
+// in the scan result and in History.
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-eat]');
+  if (!button) return;
+  const scanId = button.dataset.eat;
+  const consumed = button.dataset.consumed === 'true';
+  button.disabled = true;
+  try {
+    await api(`/api/history/${scanId}/consumption`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ consumed }),
+    });
+    setStatus('#scan-status', consumed
+      ? 'Added to your dashboard.'
+      : 'Okay, not added to your dashboard.');
+    // Refresh the choice boxes, Today, Dashboard and History badges.
+    document.querySelectorAll(`#consumption-${CSS.escape(scanId)}`).forEach((box) => {
+      box.querySelectorAll('.eat-button').forEach((item) => {
+        item.classList.toggle('selected', (item.dataset.consumed === 'true') === consumed);
+      });
+    });
+    loadHistory();
+  } catch (error) {
+    setStatus('#scan-status', error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function saveGoals() {
   const calories = Number($('#calorie-goal').value);

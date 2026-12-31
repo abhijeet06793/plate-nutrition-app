@@ -77,6 +77,8 @@ class SavedPlateResult(PlateResult):
     id: int
     localDate: str
     createdAt: str
+    # True = ate it, False = not eating, None = user has not chosen yet.
+    consumed: Optional[bool] = None
 
 
 class SavedFridgeResult(FridgeResult):
@@ -91,6 +93,7 @@ class HistoryItem(BaseModel):
     localDate: str
     createdAt: str
     imageDataUrl: Optional[str] = None
+    consumed: Optional[bool] = None
     result: dict
 
 
@@ -112,3 +115,28 @@ class HealthResponse(BaseModel):
     configured: bool
     provider: Optional[str] = None
     model: Optional[str] = None
+
+
+class ConsumptionRequest(BaseModel):
+    consumed: bool
+
+
+class DayTotals(BaseModel):
+    localDate: str
+    calories: float
+    protein: float
+    meals: int
+
+
+class DashboardSummary(BaseModel):
+    """Today and the last 7 days. Only consumed food is counted."""
+
+    localDate: str
+    today: DayTotals
+    days: list[DayTotals]
+    weekCalories: float
+    weekProtein: float
+    weekMeals: int
+    averageCalories: float
+    averageProtein: float
+    goals: Goals

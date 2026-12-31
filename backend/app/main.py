@@ -22,6 +22,8 @@ from . import db, services
 from .config import PROJECT_ROOT, Settings, load_settings
 from .llm import ImageInput, LLMError, LLMNotConfigured, LLMProvider, get_provider
 from .schemas import (
+    ConsumptionRequest,
+    DashboardSummary,
     Goals,
     HealthResponse,
     HistoryItem,
@@ -173,7 +175,11 @@ def create_app(
             result=result.model_dump(),
         )
         return SavedPlateResult(
-            **result.model_dump(), id=scan_id, localDate=day, createdAt=created_at
+            **result.model_dump(),
+            id=scan_id,
+            localDate=day,
+            createdAt=created_at,
+            consumed=None,  # user chooses after seeing the result
         )
 
     @app.post("/api/fridge-meals", response_model=SavedFridgeResult)
@@ -210,6 +216,25 @@ def create_app(
     @app.get("/api/history", response_model=list[HistoryItem])
     async def history(limit: int = Query(default=100, ge=1, le=500)):
         return store.list_history(limit=limit)
+
+    @app.post("/api/history/{scan_id}/consumption", response_model=HistoryItem)
+    async def set_consumption(scan_id: int, body: ConsumptionRequest):
+        scan = store.get_scan(scan_id)
+        if scan is None:
+            raise HTTPException(status_code=404, detail="This scan was not found.")
+        if scan["kind"] != "plate":
+            raise HTTPException(
+                status_code=422,
+                detail="Only plate scans can be marked as eaten.",
+            )
+        return store.set_consumption(scan_id, body.consumed)
+
+    @app.get("/api/dashboard", response_model=DashboardSummary)
+    async def dashboard(local_date: Optional[str] = Query(default=None)):
+        day = clean_local_date(local_date)
+        return DashboardSummary(
+            **store.dashboard(day), goals=Goals(**store.get_goals())
+        )
 
     @app.delete("/api/history/{scan_id}")
     async def delete_history(scan_id: int):

@@ -115,11 +115,25 @@ def test_analyze_plate_saves_history_and_today(client: TestClient):
     assert history[0]["kind"] == "plate"
     assert history[0]["result"]["score"] == 80
 
+    assert body["consumed"] is None  # user has not chosen yet
+    assert history[0]["consumed"] is None
+
+    # Not chosen yet: not counted in Today.
+    today = client.get("/api/today", params={"local_date": "2026-12-30"}).json()
+    assert today["calories"] == 0
+    assert today["meals"] == 0
+    assert today["goals"] == {"calories": 2000.0, "protein": 80.0}
+
+    # User says "Yes, I ate it": now it counts.
+    marked = client.post(
+        f"/api/history/{body['id']}/consumption", json={"consumed": True}
+    )
+    assert marked.status_code == 200
+    assert marked.json()["consumed"] is True
     today = client.get("/api/today", params={"local_date": "2026-12-30"}).json()
     assert today["calories"] == 600
     assert today["protein"] == 25
     assert today["meals"] == 1
-    assert today["goals"] == {"calories": 2000.0, "protein": 80.0}
 
 
 def test_analyze_plate_with_image_upload(client: TestClient):
@@ -247,3 +261,90 @@ def test_vercel_entrypoint_exports_app(tmp_path: Path, monkeypatch):
     assert health.status_code == 200
     assert "api_key" not in health.text.lower()
     assert client.get("/").status_code == 200  # frontend is served too
+
+
+def test_not_consumed_excluded_from_today_and_dashboard(client: TestClient):
+    created = client.post(
+        "/api/analyze-plate",
+        data={"description": "burger", "local_date": "2026-12-31"},
+    ).json()
+    client.post(f"/api/history/{created['id']}/consumption", json={"consumed": False})
+    today = client.get("/api/today", params={"local_date": "2026-12-31"}).json()
+    assert today["calories"] == 0 and today["meals"] == 0
+    dash = client.get("/api/dashboard", params={"local_date": "2026-12-31"}).json()
+    assert dash["weekCalories"] == 0 and dash["weekMeals"] == 0
+    assert client.get("/api/history").json()[0]["consumed"] is False
+    # Changing the choice later works both ways.
+    client.post(f"/api/history/{created['id']}/consumption", json={"consumed": True})
+    dash = client.get("/api/dashboard", params={"local_date": "2026-12-31"}).json()
+    assert dash["today"]["calories"] == 600
+
+
+def test_dashboard_weekly_aggregation(client: TestClient):
+    # 600 cal on 2026-12-29 and 2026-12-31, both consumed.
+    for day in ("2026-12-29", "2026-12-31"):
+        created = client.post(
+            "/api/analyze-plate", data={"description": "thali", "local_date": day}
+        ).json()
+        client.post(f"/api/history/{created['id']}/consumption", json={"consumed": True})
+    # Fridge ideas never count, even on the same day.
+    client.post("/api/fridge-meals", data={"ingredients": "eggs", "local_date": "2026-12-31"})
+
+    dash = client.get("/api/dashboard", params={"local_date": "2026-12-31"}).json()
+    assert len(dash["days"]) == 7
+    assert dash["days"][0]["localDate"] == "2026-12-25"
+    assert dash["days"][-1]["localDate"] == "2026-12-31"
+    by_day = {d["localDate"]: d for d in dash["days"]}
+    assert by_day["2026-12-29"]["calories"] == 600
+    assert by_day["2026-12-30"]["calories"] == 0
+    assert dash["today"]["calories"] == 600 and dash["today"]["meals"] == 1
+    assert dash["weekCalories"] == 1200
+    assert dash["weekProtein"] == 50
+    assert dash["weekMeals"] == 2
+    assert dash["averageCalories"] == pytest.approx(1200 / 7)
+    assert dash["goals"] == {"calories": 2000.0, "protein": 80.0}
+
+
+def test_consumption_errors(client: TestClient):
+    assert client.post(
+        "/api/history/9999/consumption", json={"consumed": True}
+    ).status_code == 404
+    fridge = client.post(
+        "/api/fridge-meals", data={"ingredients": "eggs", "local_date": "2026-12-31"}
+    ).json()
+    assert client.post(
+        f"/api/history/{fridge['id']}/consumption", json={"consumed": True}
+    ).status_code == 422
+
+
+def test_migration_old_rows_default_consumed(tmp_path: Path):
+    """A database from before the consumed column keeps old behaviour."""
+    import sqlite3
+
+    db_path = tmp_path / "old.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """CREATE TABLE scans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL,
+            local_date TEXT NOT NULL, created_at TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '', calories REAL NOT NULL DEFAULT 0,
+            protein REAL NOT NULL DEFAULT 0, score REAL,
+            image_data_url TEXT, result_json TEXT NOT NULL)"""
+    )
+    conn.execute(
+        "INSERT INTO scans (kind, local_date, created_at, title, calories,"
+        " protein, score, result_json) VALUES ('plate', '2026-12-30',"
+        " '2026-12-30T10:00:00+00:00', 'Old thali', 500, 20, 70, '{}')"
+    )
+    conn.commit()
+    conn.close()
+
+    settings = Settings(
+        llm_provider="openai_compatible", llm_model="fake-model",
+        llm_api_key="test-secret-key", db_path=db_path,
+    )
+    migrated = TestClient(create_app(settings=settings, provider=FakeProvider()))
+    history = migrated.get("/api/history").json()
+    assert history[0]["consumed"] is True  # old scan still counts
+    today = migrated.get("/api/today", params={"local_date": "2026-12-30"}).json()
+    assert today["calories"] == 500 and today["meals"] == 1
