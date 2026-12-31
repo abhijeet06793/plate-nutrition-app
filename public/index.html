@@ -31,11 +31,14 @@
         <h2 id="scan-heading">Scan your plate</h2>
         <p class="muted">Take a photo, choose a photo, write, or speak what you ate.</p>
 
+        <div class="photo-wrap">
         <label class="photo-box" for="plate-photo">
           <input id="plate-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
           <img id="plate-preview" alt="Your plate photo preview" hidden>
           <span id="plate-photo-label"><strong><svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> Add plate photo</strong><small>Tap to use your camera or photos</small></span>
         </label>
+        <button id="retake-plate-photo" class="retake-button" type="button" hidden aria-label="Retake photo" title="Retake photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round"/><path d="M20 3v4h-4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Retake</span></button>
+        </div>
         <button id="remove-plate-photo" class="text-button" type="button" hidden>Remove photo</button>
 
         <label class="field-label" for="plate-text">Or write your meal</label>
@@ -54,11 +57,14 @@
         <h2 id="fridge-heading">What can I cook?</h2>
         <p class="muted">Add a fridge photo, tap ingredients, write, or speak them.</p>
 
+        <div class="photo-wrap">
         <label class="photo-box" for="fridge-photo">
           <input id="fridge-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
           <img id="fridge-preview" alt="Your fridge photo preview" hidden>
           <span id="fridge-photo-label"><strong><svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> Add fridge photo</strong><small>Tap to use your camera or photos</small></span>
         </label>
+        <button id="retake-fridge-photo" class="retake-button" type="button" hidden aria-label="Retake photo" title="Retake photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round"/><path d="M20 3v4h-4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Retake</span></button>
+        </div>
         <button id="remove-fridge-photo" class="text-button" type="button" hidden>Remove photo</button>
 
         <p class="field-label">Tap ingredients you have</p>

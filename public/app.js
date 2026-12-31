@@ -61,6 +61,14 @@ function setStatus(selector, message, isError = false) {
   element.classList.toggle('error', isError);
 }
 
+// Clear old printed result and show loading, so retry feels like a
+// fresh page: old answer goes off, new answer comes in its place.
+function showLoading(container, message) {
+  if (!container) return;
+  container.innerHTML = `<article class="result-card loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${escapeHtml(message)}</p></article>`;
+  container.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 // One place that talks to the Python backend and turns errors into
 // simple-English messages for the user.
 async function api(path, options = {}) {
@@ -97,7 +105,7 @@ async function shrinkPhoto(file) {
   }
 }
 
-function setupPhoto({ input, preview, label, removeButton, stateKey, status }) {
+function setupPhoto({ input, preview, label, removeButton, retakeButton, stateKey, status }) {
   input.addEventListener('change', async () => {
     const file = input.files?.[0];
     if (!file) return;
@@ -117,17 +125,28 @@ function setupPhoto({ input, preview, label, removeButton, stateKey, status }) {
     preview.hidden = false;
     label.hidden = true;
     removeButton.hidden = false;
+    if (retakeButton) retakeButton.hidden = false;
     setStatus(status, 'Photo is ready.');
   });
 
-  removeButton.addEventListener('click', () => {
+  function clearPhoto() {
     state[stateKey] = null;
     input.value = '';
     preview.removeAttribute('src');
     preview.hidden = true;
     label.hidden = false;
     removeButton.hidden = true;
+    if (retakeButton) retakeButton.hidden = true;
+  }
+  removeButton.addEventListener('click', () => {
+    clearPhoto();
     setStatus(status, '');
+  });
+  // Retake: wrong photo? Clear it and open camera/photos again.
+  retakeButton?.addEventListener('click', () => {
+    clearPhoto();
+    setStatus(status, 'Take a new photo.');
+    input.click();
   });
 }
 
@@ -217,7 +236,7 @@ function retryHtml(result, context) {
   const key = `${context}-${result.id}`;
   return `
     <div class="retry-box">
-      <h3>Answer looks wrong?</h3>
+      <h3>Answer looks wrong?</h3><p class="small">Retry the scan, or type/speak the correct food.</p>
       <div class="retry-buttons">
         <button type="button" class="retry-button" data-retry="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}">Retry</button>
         <button type="button" class="retry-button correct" data-correct-toggle="${escapeHtml(key)}">Correct it</button>
@@ -234,7 +253,7 @@ function retryHtml(result, context) {
 
 function plateResultHtml(result, context = '') {
   if (!result.isFood) {
-    return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2><p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p></article>`;
+    return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2>${retryHtml(result, context)}<p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p></article>`;
   }
 
   const foods = result.foods.map((food) => `
@@ -252,6 +271,7 @@ function plateResultHtml(result, context = '') {
         <div class="score-ring" style="--score:${Number(result.score) || 0}"><div><strong>${formatNumber(result.score)}</strong><span>health score</span></div></div>
         <div><h2>${escapeHtml(result.title)}</h2><p class="verdict">${escapeHtml(result.verdict)}</p></div>
       </div>
+      ${retryHtml(result, context)}
       <div class="macro-grid">
         ${macroHtml('Calories', result.calories, '', 1000)}
         ${macroHtml('Protein', result.protein, 'g', 60)}
@@ -267,7 +287,6 @@ function plateResultHtml(result, context = '') {
       ${result.tips.length ? `<h3>3 simple action tips</h3>${listHtml(result.tips, true)}` : ''}
       ${swaps ? `<h3>Healthier swaps</h3>${swaps}` : ''}
       ${consumptionHtml(result)}
-      ${retryHtml(result, context)}
     </article>`;
 }
 
@@ -310,6 +329,7 @@ async function analyzePlate() {
 
   button.disabled = true;
   button.textContent = 'Checking your plate…';
+  showLoading($('#plate-result'), 'Checking your plate…');
   setStatus('#scan-status', 'The AI is looking at your plate. This can take a little time.');
   try {
     const result = await api('/api/analyze-plate', { method: 'POST', body: form });
@@ -321,6 +341,7 @@ async function analyzePlate() {
     $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     loadHistory(); // refresh Today + History from the backend
   } catch (error) {
+    $('#plate-result').innerHTML = '';
     setStatus('#scan-status', error.message, true);
   } finally {
     button.disabled = false;
@@ -344,6 +365,7 @@ async function getFridgeMeals() {
 
   button.disabled = true;
   button.textContent = 'Finding healthy meals…';
+  showLoading($('#fridge-result'), 'Finding healthy meals…');
   setStatus('#fridge-status', 'The AI is checking your ingredients. This can take a little time.');
   try {
     const result = await api('/api/fridge-meals', { method: 'POST', body: form });
@@ -352,6 +374,7 @@ async function getFridgeMeals() {
     $('#fridge-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     loadHistory();
   } catch (error) {
+    $('#fridge-result').innerHTML = '';
     setStatus('#fridge-status', error.message, true);
   } finally {
     button.disabled = false;
@@ -385,8 +408,8 @@ function historyItemHtml(item) {
       <div class="history-top"><div><h3>${escapeHtml(result.title)}</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
       ${image}
       <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 ${consumedBadge(item.consumed)}</p>
-      ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
       ${retryHtml({ ...result, id: item.id }, 'history')}
+      ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
       <details><summary>See full result</summary>${plateResultHtml(result)}</details>
     </article>`;
 }
@@ -452,8 +475,20 @@ function renderDashboard(dashboard) {
 // original photo; from History the backend uses the saved photo.
 // A correction text is trusted over the photo by the model.
 async function retryScan(scanId, correction, button) {
-  const box = button.closest('.retry-box');
-  const status = box?.querySelector('.retry-status');
+  const context = button.dataset.context || '';
+  const card = button.closest('article');
+  const message = correction
+    ? 'Scanning again with your correction…'
+    : 'Scanning again…';
+  // Refresh the page area: old answer goes off first, loading shows,
+  // then the new answer comes in the same place.
+  if (context === 'history' && card) {
+    card.innerHTML = `<div class="loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${message}</p></div>`;
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else {
+    showLoading($('#plate-result'), message);
+  }
+  const status = null;
   const form = new FormData();
   if (String(state.lastPlateId) === String(scanId)) {
     if (state.lastPlateFile) form.append('image', state.lastPlateFile);
@@ -461,25 +496,20 @@ async function retryScan(scanId, correction, button) {
   }
   if (correction) form.append('correction', correction);
   button.disabled = true;
-  if (status) status.textContent = correction
-    ? 'Scanning again with your correction…'
-    : 'Scanning again…';
   try {
     const result = await api(`/api/history/${scanId}/retry`, { method: 'POST', body: form });
-    if (String(state.lastPlateId) === String(scanId)) {
+    if (context !== 'history' || String(state.lastPlateId) === String(scanId)) {
       $('#plate-result').innerHTML = plateResultHtml(result, 'scan');
+      $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     setStatus('#scan-status', correction
       ? 'Done. Answer updated with your correction.'
       : 'Done. Answer updated.');
     loadHistory();
   } catch (error) {
-    if (status) {
-      status.textContent = error.message;
-      status.classList.add('error');
-    } else {
-      setStatus('#scan-status', error.message, true);
-    }
+    if (context !== 'history') $('#plate-result').innerHTML = '';
+    setStatus('#scan-status', error.message, true);
+    loadHistory(); // restore history card if retry failed there
   } finally {
     button.disabled = false;
   }
@@ -703,6 +733,7 @@ setupPhoto({
   preview: $('#plate-preview'),
   label: $('#plate-photo-label'),
   removeButton: $('#remove-plate-photo'),
+  retakeButton: $('#retake-plate-photo'),
   stateKey: 'plateFile',
   status: '#scan-status',
 });
@@ -711,6 +742,7 @@ setupPhoto({
   preview: $('#fridge-preview'),
   label: $('#fridge-photo-label'),
   removeButton: $('#remove-fridge-photo'),
+  retakeButton: $('#retake-fridge-photo'),
   stateKey: 'fridgeFile',
   status: '#fridge-status',
 });
