@@ -550,9 +550,7 @@ def create_app(
     async def dashboard(local_date: Optional[str] = Query(default=None)):
         day = clean_local_date(local_date)
         data = store.dashboard(day)
-        goals = Goals(**store.get_goals())
-        data["caloriesLeft"] = max(0.0, goals.calories - data["today"]["calories"])
-        return DashboardSummary(**data, goals=goals)
+        return DashboardSummary(**data)
 
     @app.delete("/api/history/{scan_id}")
     async def delete_history(scan_id: int):
@@ -577,7 +575,7 @@ def create_app(
             calories=totals["calories"],
             protein=totals["protein"],
             meals=totals["meals"],
-            goals=Goals(**store.get_goals()),
+            goals=Goals(**totals["goals"]),
         )
 
     # ------------------------------------------------------------- Frontend

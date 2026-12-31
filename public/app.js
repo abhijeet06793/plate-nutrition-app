@@ -74,7 +74,20 @@ function showLoading(container, message) {
 // One place that talks to the Python backend and turns errors into
 // simple-English messages for the user.
 async function api(path, options = {}) {
-  const response = await fetch(path, options);
+  const { timeoutMs = (options.method && options.method !== 'GET' ? 180000 : 15000), ...fetchOptions } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(path, { ...fetchOptions, signal: controller.signal });
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      throw new Error('This is taking too long. Check your internet and tap Try again.');
+    }
+    throw new Error('Could not reach the app server. Check your internet and tap Try again.');
+  } finally {
+    clearTimeout(timer);
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     let message = payload.error || payload.detail || 'Something went wrong. Please try again.';
@@ -550,16 +563,27 @@ function historyGroupLabel(localDate) {
 }
 
 async function loadHistory() {
+  // History and Dashboard load separately: if one is slow or fails,
+  // the other still shows and the Scan screen stays usable.
+  const [historyResult, dashboardResult] = await Promise.allSettled([
+    api('/api/history', { timeoutMs: 12000 }),
+    api(`/api/dashboard?local_date=${localDateKey()}`, { timeoutMs: 12000 }),
+  ]);
   try {
-    const [history, dashboard] = await Promise.all([
-      api('/api/history'),
-      api(`/api/dashboard?local_date=${localDateKey()}`),
-    ]);
-    state.goals = dashboard.goals;
-    renderDashboard(dashboard);
-    loadHeroToday();
-    $('#calorie-goal').value = dashboard.goals.calories;
-    $('#protein-goal').value = dashboard.goals.protein;
+    if (dashboardResult.status === 'fulfilled') {
+      const dashboard = dashboardResult.value;
+      state.goals = dashboard.goals;
+      renderDashboard(dashboard);
+      setHeroToday(dashboard.today.calories, dashboard.today.protein);
+      $('#calorie-goal').value = dashboard.goals.calories;
+      $('#protein-goal').value = dashboard.goals.protein;
+    } else {
+      setHeroToday(null);
+      $('#dashboard-empty').innerHTML =
+        '<div class="empty-inline"><p>Dashboard could not load. You can still scan food.</p><button type="button" class="primary-button" data-reload-data>Try again</button></div>';
+    }
+    if (historyResult.status === 'rejected') throw historyResult.reason;
+    const history = historyResult.value;
     if (!history.length) {
       $('#history-list').innerHTML = '<div class="card empty"><h3>No scans yet</h3><p>Your first real plate or fridge scan will come here.</p><button type="button" class="primary-button" data-scan-first>Scan your first plate</button></div>';
     } else {
@@ -580,7 +604,7 @@ async function loadHistory() {
     });
   } catch (error) {
     $('#history-list').innerHTML =
-      `<div class="card empty"><h3>History could not load</h3><p>${escapeHtml(error.message)}</p></div>`;
+      `<div class="card empty"><h3>History could not load</h3><p>${escapeHtml(error.message)}</p><button type="button" class="primary-button" data-reload-data>Try again</button></div>`;
   }
 }
 
@@ -995,18 +1019,27 @@ async function saveGoals() {
 }
 
 // Banner today chip: calories/protein eaten today. No model details shown.
-async function loadHeroToday() {
+function setHeroToday(calories, protein = 0) {
   const element = $('#hero-today');
   if (!element) return;
+  if (calories === null || calories === undefined) {
+    element.textContent = 'Today: tap to retry';
+    return;
+  }
+  const cal = Math.round(calories || 0);
+  element.textContent = cal > 0
+    ? `Today: ${cal} cal \u00b7 ${Math.round(protein || 0)}g protein`
+    : 'Today: no meal counted yet';
+}
+
+async function loadHeroToday() {
+  // Never block the app on this chip: 8 second limit, then a
+  // tappable retry message instead of endless "loading".
   try {
-    const today = await api(`/api/today?local_date=${localDateKey()}`);
-    const cal = Math.round(today.calories || 0);
-    const protein = Math.round(today.protein || 0);
-    element.textContent = cal > 0
-      ? `Today: ${cal} cal \u00b7 ${protein}g protein`
-      : 'Today: no meal counted yet';
+    const today = await api(`/api/today?local_date=${localDateKey()}`, { timeoutMs: 8000 });
+    setHeroToday(today.calories, today.protein);
   } catch {
-    element.textContent = 'Scan a plate to start today';
+    setHeroToday(null);
   }
 }
 
@@ -1193,5 +1226,13 @@ $('#analyze-plate').addEventListener('click', analyzePlate);
 $('#get-fridge-meals').addEventListener('click', getFridgeMeals);
 $('#save-goals').addEventListener('click', saveGoals);
 
-loadHeroToday();
+document.addEventListener('click', (event) => {
+  if (event.target.closest('[data-reload-data]')) loadHistory();
+});
+$('#hero-today')?.addEventListener('click', loadHeroToday);
 loadHistory();
+// Safety net: if dashboard is very slow, chip must not say loading forever.
+setTimeout(() => {
+  const chip = $('#hero-today');
+  if (chip && chip.textContent.includes('loading')) loadHeroToday();
+}, 9000);

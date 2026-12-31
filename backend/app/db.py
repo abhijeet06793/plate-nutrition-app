@@ -46,7 +46,7 @@ class Database:
             import psycopg
             from psycopg.rows import dict_row
 
-            return psycopg.connect(self.database_url, row_factory=dict_row)
+            return psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=5)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
@@ -271,11 +271,16 @@ class Database:
 
     # -------------------------------------------------------------- goals
 
-    def get_goals(self) -> dict:
-        with self._connect() as conn:
+    def get_goals(self, conn=None) -> dict:
+        if conn is not None:
             row = conn.execute(
                 "SELECT value FROM settings WHERE key = 'goals'"
             ).fetchone()
+        else:
+            with self._connect() as own:
+                row = own.execute(
+                    "SELECT value FROM settings WHERE key = 'goals'"
+                ).fetchone()
         if row is None:
             return dict(DEFAULT_GOALS)
         try:
@@ -316,10 +321,12 @@ class Database:
                 ),
                 (local_date,),
             ).fetchone()
+            goals = self.get_goals(conn)
         return {
             "calories": float(row["calories"]),
             "protein": float(row["protein"]),
             "meals": int(row["meals"]),
+            "goals": goals,
         }
 
 
@@ -357,10 +364,13 @@ class Database:
         week_calories = sum(d["calories"] for d in days)
         week_protein = sum(d["protein"] for d in days)
         logged_days = sum(1 for d in days if d["meals"] > 0)
+        # pending + goals on the SAME connection: one Neon round trip
+        # set instead of opening new connections (cold/slow before).
         with self._connect() as conn:
             pending = conn.execute(self._sql(
                 "SELECT COUNT(*) AS n FROM scans WHERE kind = 'plate' "
                 "AND consumed IS NULL AND local_date = ?"), (local_date,)).fetchone()
+            goals = self.get_goals(conn)
         return {
             "localDate": local_date,
             "today": days[-1],
@@ -372,5 +382,6 @@ class Database:
             "averageProtein": week_protein / logged_days if logged_days else 0,
             "loggedDays": logged_days,
             "pendingMeals": int(pending["n"]),
-            "caloriesLeft": 0,
+            "caloriesLeft": max(0.0, goals["calories"] - days[-1]["calories"]),
+            "goals": goals,
         }
