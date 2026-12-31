@@ -241,3 +241,22 @@ def test_rate_limit_on_ai_endpoints(tmp_path: Path):
     assert "Too many" in refused.json()["error"]
     # Non-AI calls are not limited.
     assert limited.get("/api/history").status_code == 200
+
+
+def test_vercel_entrypoint_exports_app(tmp_path: Path, monkeypatch):
+    """api/index.py must export a working FastAPI app for Vercel."""
+    import importlib.util
+
+    # Point the import-time app at a throwaway database, like Vercel /tmp.
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "vercel.db"))
+    monkeypatch.setenv("VERCEL", "1")
+    entry = Path(__file__).resolve().parents[2] / "api" / "index.py"
+    spec = importlib.util.spec_from_file_location("vercel_entry", entry)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    client = TestClient(module.app)
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert "api_key" not in health.text.lower()
+    assert client.get("/").status_code == 200  # frontend is served too

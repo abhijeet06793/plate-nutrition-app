@@ -80,11 +80,13 @@ class Settings:
 def default_db_path() -> Path:
     """Where the SQLite file lives when DATABASE_URL is not set.
 
-    On Google Cloud Run (it sets K_SERVICE) only /tmp is writable, and
-    it is temporary: history there is lost when the app restarts.
-    For real history on Cloud Run, set DATABASE_URL to Postgres.
+    On Google Cloud Run (it sets K_SERVICE) and on Vercel (it sets
+    VERCEL) only /tmp is writable, and it is temporary: history there
+    is lost when the app restarts and is not shared between copies.
+    For real history on either host, set DATABASE_URL to Postgres
+    (for example Neon free).
     """
-    if os.getenv("K_SERVICE"):
+    if os.getenv("K_SERVICE") or os.getenv("VERCEL"):
         return Path("/tmp/plate.db")
     return PROJECT_ROOT / "data" / "plate.db"
 

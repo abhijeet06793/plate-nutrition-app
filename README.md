@@ -142,7 +142,73 @@ docker build -t plate-nutrition-app .
 docker run --env-file .env -p 8000:8000 -v plate-data:/app/data plate-nutrition-app
 ```
 
-## Host it on Google Cloud Run (free quota)
+## Host it on Vercel (chosen hosting, Hobby free)
+
+Vercel runs the Python backend as a serverless function
+(`api/index.py` exports the FastAPI app; `vercel.json` rewrites
+`/api/*` to it and bundles `backend/**` + `public/**`). The frontend
+in `public/` is served by Vercel, and the same FastAPI app also
+serves it, so the phone only ever talks to one address.
+
+Real limits to know:
+
+- **Hobby is free for personal, non-commercial use only.** If this
+  app ever makes money, it must move to Vercel Pro or another host.
+- The function sleeps when nobody uses it and wakes on the next
+  request (a few seconds). `maxDuration` is set to 180 seconds,
+  inside the Hobby cap, so a slow AI photo scan can finish.
+- Vercel accepts at most **4.5 MB per request**, so the frontend
+  shrinks phone photos to 1600 px JPEG before upload.
+- Vercel disk is temporary and not shared between copies. History
+  must live in **Neon free Postgres** via `DATABASE_URL`. Without
+  it, the app falls back to a temporary SQLite file in `/tmp` and
+  history is lost when the app restarts.
+- The per-address AI rate limit (30/hour) is kept in memory, so on
+  Vercel it is a soft guard per running copy. The access code is
+  the main protection for your LLM key.
+
+### 1. Create the free Postgres database (Neon)
+
+1. Create a free account at neon.tech and a new project.
+   Pick a region close to India if offered.
+2. Copy the connection string. It looks like
+   `postgresql://user:password@host/dbname?sslmode=require`.
+   This is your `DATABASE_URL`. Keep it secret.
+
+### 2. Import the repo into Vercel and set environment variables
+
+1. In Vercel, **Add New -> Project** and import this GitHub repo.
+   Framework preset: **Other**. No build command is needed;
+   Vercel installs Python packages from `requirements.txt`.
+2. In **Project Settings -> Environment Variables**, add these for
+   **Production** (and Preview if you use it). Never put real
+   values in this repo or in chat:
+
+| Variable | Value |
+|---|---|
+| `LLM_PROVIDER` | `openai_compatible` |
+| `LLM_MODEL` | `google/gemma-4-31b-it:free` |
+| `LLM_API_KEY` | Your OpenRouter API key |
+| `LLM_BASE_URL` | `https://openrouter.ai/api/v1` |
+| `DATABASE_URL` | Neon connection string from step 1 |
+| `APP_ACCESS_CODE` | A long secret code only you know |
+
+`APP_ACCESS_CODE` protects the public link: the app asks for the
+code once on your phone, then remembers it there. Without it,
+anyone who finds the link could use your LLM key.
+
+3. Deploy. Then open `https://<your-project>.vercel.app/api/health`
+   — it should show `"configured":true` with the provider and
+   model names, and never the key.
+4. On your iPhone, open the Vercel link in Safari, enter the
+   access code once, then Share -> **Add to Home Screen**. It
+   opens like a phone app.
+
+Free OpenRouter models have a daily request limit, so a busy day
+can return a rate-limit error from the model, separate from
+Vercel's own free quota.
+
+## Host it on Google Cloud Run (alternative, free quota)
 
 Cloud Run runs the Docker container on Google's server and gives you a
 public HTTPS link for your phone. With the settings below, personal use

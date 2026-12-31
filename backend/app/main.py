@@ -62,12 +62,13 @@ def create_app(
     # 1. Access code: if APP_ACCESS_CODE is set, every /api/* call except
     #    /api/health must send it in the X-App-Access-Code header.
     # 2. Rate limit: at most ai_rate_limit_per_hour AI calls per hour from
-    #    one internet address. Kept in memory; Cloud Run runs 1 instance.
+    #    one internet address. Kept in memory, so it is per running copy:
+    #    exact on Cloud Run (1 instance), a soft guard on Vercel.
     ai_call_times: dict[str, deque] = defaultdict(deque)
     AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals"}
 
     def client_ip(request: Request) -> str:
-        # Cloud Run puts the real visitor address first in this header.
+        # Cloud Run and Vercel put the real visitor address first here.
         forwarded = request.headers.get("x-forwarded-for", "")
         if forwarded:
             return forwarded.split(",")[0].strip()

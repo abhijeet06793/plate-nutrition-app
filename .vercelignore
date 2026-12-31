@@ -1,0 +1,13 @@
+# Never upload secrets or local data to Vercel.
+.env
+.env.*
+!.env.example
+
+# Local Python/test clutter (Vercel installs from requirements.txt).
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+data/
+*.db
+*.sqlite3
