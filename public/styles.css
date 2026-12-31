@@ -36,7 +36,7 @@ button:disabled { cursor: wait; opacity: .6; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, .photo-box:focus-within {
   outline: 3px solid rgba(249,115,22,.5); outline-offset: 2px;
 }
-.app { width: min(100%, 680px); margin: 0 auto; padding: max(10px, env(safe-area-inset-top)) 11px 92px; }
+.app { width: min(100%, 680px); margin: 0 auto; padding: max(10px, env(safe-area-inset-top)) 11px calc(120px + env(safe-area-inset-bottom)); }
 
 /* Hero / start banner */
 .hero {
@@ -329,3 +329,13 @@ summary { cursor: pointer; font-weight: 800; color: var(--green-900); font-size:
 .fridge-thumb-button, .text-button { min-height: 40px; }
 .primary-button, .secondary-button { min-height: 44px; }
 summary { min-height: 40px; }
+
+/* Webview robustness: native label picker, error banner, no cover */
+.visually-hidden-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+label.photo-action-button { display: inline-flex; align-items: center; cursor: pointer; }
+.app-error { position: sticky; top: 8px; z-index: 50; margin: 8px; padding: 12px;
+  border-radius: 14px; background: #fff1f2; color: #881337; font-weight: 720;
+  box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.app-error button { margin-left: 8px; border: 0; border-radius: 999px;
+  padding: 8px 14px; background: #14532d; color: #fff; font-weight: 820; }
+.hero::before, .hero::after, .hero-mark { pointer-events: none; }

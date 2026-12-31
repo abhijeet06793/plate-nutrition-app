@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <title>Plate Nutrition App</title>
-  <link rel="stylesheet" href="/styles.css?v=20261231c">
+  <link rel="stylesheet" href="/styles.css?v=20261231d">
 </head>
 <body>
   <main class="app">
@@ -45,11 +45,11 @@
         <button id="retake-plate-photo" class="retake-button" type="button" hidden aria-label="Retake photo" title="Retake photo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66" stroke-linecap="round"/><path d="M20 3v4h-4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Retake</span></button>
         </div>
         <div class="photo-actions">
-          <button id="take-plate-photo" class="photo-action-button" type="button">Take photo</button>
-          <button id="choose-plate-photo" class="photo-action-button" type="button">Choose photo</button>
+          <label id="take-plate-photo" class="photo-action-button" for="plate-photo">Take photo</label>
+          <label id="choose-plate-photo" class="photo-action-button" for="plate-photo-library">Choose photo</label>
           <button id="remove-plate-photo" class="text-button" type="button" hidden>Remove photo</button>
         </div>
-        <input id="plate-photo-library" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+        <input id="plate-photo-library" class="visually-hidden-input" type="file" accept="image/jpeg,image/png,image/webp">
 
         <label class="field-label" for="plate-text">Add anything photo may miss</label>
         <textarea id="plate-text" rows="3" placeholder="Example: 1 spoon ghee, no sugar. Or write the full meal: 2 roti, dal, sabzi"></textarea>
@@ -74,10 +74,10 @@
           <span id="fridge-photo-label"><strong><svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> <span id="fridge-add-label">Add fridge photos</span></strong><small>Choose up to 3 photos, or add one by one. All photos are checked together.</small></span>
         </label>
         <div class="photo-actions">
-          <button id="take-fridge-photo" class="photo-action-button" type="button">Take photo</button>
-          <button id="choose-fridge-photo" class="photo-action-button" type="button">Choose photos</button>
+          <label id="take-fridge-photo" class="photo-action-button" for="fridge-photo-camera">Take photo</label>
+          <label id="choose-fridge-photo" class="photo-action-button" for="fridge-photo">Choose photos</label>
         </div>
-        <input id="fridge-photo-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+        <input id="fridge-photo-camera" class="visually-hidden-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
         <div class="fridge-photo-actions">
           <span id="fridge-photo-count" class="small">0 of 3 photos</span>
           <button id="remove-fridge-photos" class="text-button" type="button" hidden>Remove all photos</button>
@@ -104,7 +104,7 @@
 
     <section id="view-history" class="view" aria-labelledby="history-heading">
       <h2 id="history-heading" class="section-heading">History</h2>
-      <div id="history-list"></div>
+      <div id="history-list"><div class="card empty"><h3>Loading history…</h3></div></div>
     </section>
 
     <section id="view-dashboard" class="view" aria-labelledby="dashboard-heading">
@@ -164,6 +164,6 @@
     <button type="button" class="tab" data-view="history"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 1 2.5 6"/><path d="M3.5 12H7M12 7.5V12l3 2" stroke-linecap="round"/></svg></span>History</button>
   </nav>
 
-  <script src="/app.js?v=20261231c" defer></script>
+  <script src="/app.js?v=20261231d" defer></script>
 </body>
 </html>

@@ -30,7 +30,22 @@ const state = {
   lastFridgeId: null,
 };
 
+const MAX_FRIDGE_PHOTOS = 3;
 const $ = (selector) => document.querySelector(selector);
+
+// If any script error happens in a phone webview, show it plainly
+// instead of leaving buttons silently dead.
+function showAppError() {
+  if (document.getElementById('app-error')) return;
+  const box = document.createElement('div');
+  box.id = 'app-error';
+  box.className = 'app-error';
+  box.innerHTML = '<strong>Something went wrong in the app.</strong> '
+    + '<button type="button" onclick="location.reload()">Reload app</button>';
+  document.body.prepend(box);
+}
+window.addEventListener('error', showAppError);
+window.addEventListener('unhandledrejection', showAppError);
 
 // ---------------------------------------------------------------- helpers
 
@@ -75,18 +90,20 @@ function showLoading(container, message) {
 // simple-English messages for the user.
 async function api(path, options = {}) {
   const { timeoutMs = (options.method && options.method !== 'GET' ? 180000 : 15000), ...fetchOptions } = options;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const controller = typeof AbortController !== 'undefined'
+    ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let response;
   try {
-    response = await fetch(path, { ...fetchOptions, signal: controller.signal });
+    response = await fetch(path,
+      controller ? { ...fetchOptions, signal: controller.signal } : fetchOptions);
   } catch (error) {
     if (error.name === 'AbortError') {
       throw new Error('This is taking too long. Check your internet and tap Try again.');
     }
     throw new Error('Could not reach the app server. Check your internet and tap Try again.');
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -103,52 +120,96 @@ async function api(path, options = {}) {
 // stream cannot start.
 async function apiStream(path, form, container, fallbackPath) {
   const live = () => container?.querySelector('.stream-live');
+  const canStream = typeof ReadableStream !== 'undefined'
+    && typeof TextDecoder !== 'undefined'
+    && typeof AbortController !== 'undefined';
+  if (!canStream) return api(fallbackPath, { method: 'POST', body: form });
+
+  const controller = new AbortController();
+  let firstEventSeen = false;
+  let timedOutWaiting = false;
+  // If no first stream event in 12 seconds, stop streaming and use
+  // the normal endpoint. The server sends a status event first,
+  // before calling the AI, so no result has been saved yet.
+  const firstTimer = setTimeout(() => {
+    if (!firstEventSeen) { timedOutWaiting = true; controller.abort(); }
+  }, 12000);
+  const overallTimer = setTimeout(() => controller.abort(), 180000);
   let response;
   try {
-    response = await fetch(path, { method: 'POST', body: form });
-  } catch {
-    return api(fallbackPath, { method: 'POST', body: form });
-  }
-  if (!response.ok || !response.body) {
-    const payload = await response.json().catch(() => ({}));
-    if (response.status === 404 || response.status === 405) {
+    response = await fetch(path,
+      { method: 'POST', body: form, signal: controller.signal });
+  } catch (error) {
+    clearTimeout(firstTimer); clearTimeout(overallTimer);
+    if (timedOutWaiting || !firstEventSeen) {
+      if (live()) live().textContent = 'Still working…';
       return api(fallbackPath, { method: 'POST', body: form });
     }
-    throw new Error(payload.error || payload.detail ||
-      'Something went wrong. Please try again.');
+    throw new Error('Could not reach the app server. Check your internet and tap Try again.');
+  }
+  if (!response.ok || !response.body
+      || typeof response.body.getReader !== 'function') {
+    clearTimeout(firstTimer); clearTimeout(overallTimer);
+    if (!response.ok && response.status !== 404 && response.status !== 405) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || payload.detail ||
+        'Something went wrong. Please try again.');
+    }
+    return api(fallbackPath, { method: 'POST', body: form });
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let result = null;
   let streamError = null;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let split;
-    while ((split = buffer.indexOf('\n\n')) >= 0) {
-      const block = buffer.slice(0, split);
-      buffer = buffer.slice(split + 2);
-      const event = block.match(/^event: (.+)$/m)?.[1];
-      const dataLine = block.match(/^data: (.+)$/m)?.[1];
-      if (!event || !dataLine) continue;
-      let data;
-      try { data = JSON.parse(dataLine); } catch { continue; }
-      if (event === 'progress' && live()) {
-        const words = [data.title, data.verdict].filter(Boolean).join(' — ');
-        live().textContent = words
-          ? `${words} …`
-          : (data.message || 'Looking at your food…');
-      } else if (event === 'result') {
-        result = data;
-      } else if (event === 'error') {
-        streamError = data.error;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!firstEventSeen) {
+        firstEventSeen = true;
+        clearTimeout(firstTimer);
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let split;
+      while ((split = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, split);
+        buffer = buffer.slice(split + 2);
+        const event = block.match(/^event: (.+)$/m)?.[1];
+        const dataLine = block.match(/^data: (.+)$/m)?.[1];
+        if (!event || !dataLine) continue;
+        let data;
+        try { data = JSON.parse(dataLine); } catch { continue; }
+        if ((event === 'progress' || event === 'status') && live()) {
+          const words = [data.title, data.verdict].filter(Boolean).join(' — ');
+          live().textContent = words
+            ? `${words} …`
+            : (data.message || 'Looking at your food…');
+        } else if (event === 'result') {
+          result = data;
+        } else if (event === 'error') {
+          streamError = data.error;
+        }
       }
     }
+  } catch (error) {
+    clearTimeout(firstTimer); clearTimeout(overallTimer);
+    if (timedOutWaiting && !result) {
+      if (live()) live().textContent = 'Still working…';
+      return api(fallbackPath, { method: 'POST', body: form });
+    }
+    if (!result) {
+      throw new Error(error.name === 'AbortError'
+        ? 'This is taking too long. Check your internet and tap Try again.'
+        : 'The connection stopped in between. Please tap Try again.');
+    }
   }
+  clearTimeout(firstTimer); clearTimeout(overallTimer);
   if (streamError) throw new Error(streamError);
-  if (!result) throw new Error('The AI answer stopped in between. Please try again.');
+  if (!result) {
+    // Stream ended with no result and no error: use normal endpoint.
+    return api(fallbackPath, { method: 'POST', body: form });
+  }
   return result;
 }
 
@@ -456,8 +517,12 @@ async function analyzePlate() {
   const description = $('#plate-text').value.trim();
   if (!state.plateFile && !description) {
     setStatus('#scan-status', 'Please add a plate photo or write what you ate.', true);
+    $('#plate-result').innerHTML = errorCardHtml(
+      'Please add a plate photo or write what you ate.', 'plate');
+    $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
+  showLoading($('#plate-result'), 'Checking your plate…');
 
   // FormData sends the photo file + words to the Python backend together.
   const form = new FormData();
@@ -467,7 +532,6 @@ async function analyzePlate() {
 
   button.disabled = true;
   button.textContent = 'Checking your plate…';
-  showLoading($('#plate-result'), 'Checking your plate…');
   setStatus('#scan-status', 'The AI is looking at your plate. This can take a little time.');
   try {
     const result = await apiStream('/api/analyze-plate/stream', form, $('#plate-result'), '/api/analyze-plate');
@@ -493,8 +557,12 @@ async function getFridgeMeals() {
   const ingredients = [...state.selectedIngredients, typed].filter(Boolean).join(', ');
   if (!state.fridgeFiles.length && !ingredients) {
     setStatus('#fridge-status', 'Please add fridge photos, write, or speak your ingredients.', true);
+    $('#fridge-result').innerHTML = errorCardHtml(
+      'Please add fridge photos, write, or speak your ingredients.', 'fridge');
+    $('#fridge-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
+  showLoading($('#fridge-result'), 'Finding healthy meals…');
 
   const form = new FormData();
   // All fridge photos go in ONE request, so the AI checks them together.
@@ -504,7 +572,6 @@ async function getFridgeMeals() {
 
   button.disabled = true;
   button.textContent = 'Finding healthy meals…';
-  showLoading($('#fridge-result'), 'Finding healthy meals…');
   setStatus('#fridge-status', 'The AI is checking your ingredients. This can take a little time.');
   try {
     const result = await apiStream('/api/fridge-meals/stream', form, $('#fridge-result'), '/api/fridge-meals');
@@ -563,6 +630,10 @@ function historyGroupLabel(localDate) {
 }
 
 async function loadHistory() {
+  if (!$('#history-list').innerHTML.trim()) {
+    $('#history-list').innerHTML =
+      '<div class="card empty"><h3>Loading history…</h3></div>';
+  }
   // History and Dashboard load separately: if one is slow or fails,
   // the other still shows and the Scan screen stays usable.
   const [historyResult, dashboardResult] = await Promise.allSettled([
@@ -1084,9 +1155,14 @@ function renderSelectedIngredients() {
   });
 }
 
-setupTabs();
-setupIngredientChips();
-setupPhoto({
+// Register the main buttons first, and guard each setup step, so one
+// setup problem can never leave Scan silently dead.
+function safeSetup(name, fn) {
+  try { fn(); } catch (error) { console.error(name, error); showAppError(); }
+}
+safeSetup('tabs', setupTabs);
+safeSetup('ingredients', setupIngredientChips);
+safeSetup('plate photo', () => setupPhoto({
   input: $('#plate-photo'),
   extraInputs: [$('#plate-photo-library')],
   preview: $('#plate-preview'),
@@ -1095,13 +1171,12 @@ setupPhoto({
   retakeButton: $('#retake-plate-photo'),
   stateKey: 'plateFile',
   status: '#scan-status',
-});
-setupFridgePhotos();
+}));
+safeSetup('fridge photos', setupFridgePhotos);
 
 
 // Fridge photos: up to 3 pictures, all checked together in one request.
 // Each thumbnail has Retake (replace this photo) and Remove.
-const MAX_FRIDGE_PHOTOS = 3;
 let fridgeReplaceIndex = null;
 
 function renderFridgePreviews() {
@@ -1207,10 +1282,7 @@ function setupFridgePhotos() {
   });
 }
 
-$('#take-plate-photo')?.addEventListener('click', () => $('#plate-photo').click());
-$('#choose-plate-photo')?.addEventListener('click', () => $('#plate-photo-library').click());
-$('#take-fridge-photo')?.addEventListener('click', () => $('#fridge-photo-camera').click());
-$('#choose-fridge-photo')?.addEventListener('click', () => $('#fridge-photo').click());
+// Photo buttons are <label for=...> so the native picker opens in webviews.
 $('#clear-fridge')?.addEventListener('click', () => {
   state.fridgeFiles.forEach((file) => { if (file._previewUrl) URL.revokeObjectURL(file._previewUrl); });
   state.fridgeFiles = [];
@@ -1230,9 +1302,10 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('[data-reload-data]')) loadHistory();
 });
 $('#hero-today')?.addEventListener('click', loadHeroToday);
-loadHistory();
-// Safety net: if dashboard is very slow, chip must not say loading forever.
+// Hard timer, independent of any fetch promise: the chip can never
+// stay on "loading" for more than 9 seconds.
 setTimeout(() => {
   const chip = $('#hero-today');
-  if (chip && chip.textContent.includes('loading')) loadHeroToday();
+  if (chip && chip.textContent.includes('loading')) setHeroToday(null);
 }, 9000);
+safeSetup('history load', () => { loadHistory(); });
