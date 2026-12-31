@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Optional, TypeVar
+from typing import AsyncIterator, Optional, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -73,3 +73,63 @@ async def fridge_meals(
 ) -> FridgeResult:
     prompt = prompts.fridge_prompt(ingredients, has_image=image is not None)
     return await _call_and_validate(provider, prompt, image, FridgeResult)
+
+
+async def _stream_and_validate(
+    provider: LLMProvider,
+    user_prompt: str,
+    image: Optional[ImageInput],
+    schema: type[ResultT],
+) -> AsyncIterator[tuple[str, object]]:
+    """Stream model text, then validate exactly like _call_and_validate.
+
+    Yields ("progress", text_so_far) as pieces arrive and finally
+    ("result", validated_object). Saving happens only after the final
+    validated result, so streaming cannot save a half answer.
+    """
+    stream = getattr(provider, "stream_complete", None)
+    if stream is None:
+        yield ("progress", "")
+        yield ("result", await _call_and_validate(provider, user_prompt, image, schema))
+        return
+    raw = ""
+    async for piece in stream(prompts.SYSTEM_PROMPT, user_prompt, image):
+        raw += piece
+        yield ("progress", raw)
+    try:
+        yield ("result", schema.model_validate(_extract_json(raw)))
+    except (ValueError, ValidationError) as first_error:
+        # One repair retry, not streamed (same rule as normal flow).
+        yield ("progress", raw)
+        repair = prompts.repair_prompt(raw, str(first_error)[:500])
+        raw_retry = await provider.complete(prompts.SYSTEM_PROMPT, repair, image)
+        try:
+            yield ("result", schema.model_validate(_extract_json(raw_retry)))
+        except (ValueError, ValidationError):
+            raise LLMError(
+                "The AI answer was not in the right shape. "
+                "Please try again with a clear photo or simple words."
+            )
+
+
+async def analyze_plate_stream(
+    provider: LLMProvider,
+    description: Optional[str],
+    image: Optional[ImageInput],
+    correction: Optional[str] = None,
+) -> AsyncIterator[tuple[str, object]]:
+    prompt = prompts.plate_prompt(
+        description, has_image=image is not None, correction=correction
+    )
+    async for event in _stream_and_validate(provider, prompt, image, PlateResult):
+        yield event
+
+
+async def fridge_meals_stream(
+    provider: LLMProvider,
+    ingredients: Optional[str],
+    image: Optional[ImageInput],
+) -> AsyncIterator[tuple[str, object]]:
+    prompt = prompts.fridge_prompt(ingredients, has_image=image is not None)
+    async for event in _stream_and_validate(provider, prompt, image, FridgeResult):
+        yield event

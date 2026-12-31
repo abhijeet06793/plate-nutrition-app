@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import AsyncIterator, Optional, Protocol
 
 
 class LLMNotConfigured(Exception):
@@ -47,6 +47,13 @@ class LLMProvider(Protocol):
     async def complete(
         self, system: str, user: str, image: Optional[ImageInput] = None
     ) -> str:
+        ...
+
+    # Optional: providers that can stream implement this too.
+    # services.py checks with getattr, so it is not required.
+    def stream_complete(
+        self, system: str, user: str, image: Optional[ImageInput] = None
+    ) -> AsyncIterator[str]:
         ...
 
 

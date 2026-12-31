@@ -65,7 +65,7 @@ function setStatus(selector, message, isError = false) {
 // fresh page: old answer goes off, new answer comes in its place.
 function showLoading(container, message) {
   if (!container) return;
-  container.innerHTML = `<article class="result-card loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${escapeHtml(message)}</p></article>`;
+  container.innerHTML = `<article class="result-card loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${escapeHtml(message)}</p><p class="stream-live" aria-live="polite"></p></article>`;
   container.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -80,6 +80,61 @@ async function api(path, options = {}) {
     throw new Error(message);
   }
   return payload;
+}
+
+// Streaming call: server sends live progress (SSE) while the AI
+// writes, then one final saved result. Words appear on screen as
+// they come, like typing. Falls back to the normal call if the
+// stream cannot start.
+async function apiStream(path, form, container, fallbackPath) {
+  const live = () => container?.querySelector('.stream-live');
+  let response;
+  try {
+    response = await fetch(path, { method: 'POST', body: form });
+  } catch {
+    return api(fallbackPath, { method: 'POST', body: form });
+  }
+  if (!response.ok || !response.body) {
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 404 || response.status === 405) {
+      return api(fallbackPath, { method: 'POST', body: form });
+    }
+    throw new Error(payload.error || payload.detail ||
+      'Something went wrong. Please try again.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let result = null;
+  let streamError = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let split;
+    while ((split = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, split);
+      buffer = buffer.slice(split + 2);
+      const event = block.match(/^event: (.+)$/m)?.[1];
+      const dataLine = block.match(/^data: (.+)$/m)?.[1];
+      if (!event || !dataLine) continue;
+      let data;
+      try { data = JSON.parse(dataLine); } catch { continue; }
+      if (event === 'progress' && live()) {
+        const words = [data.title, data.verdict].filter(Boolean).join(' — ');
+        live().textContent = words
+          ? `${words} …`
+          : `AI is writing your result… (${data.chars || 0} letters)`;
+      } else if (event === 'result') {
+        result = data;
+      } else if (event === 'error') {
+        streamError = data.error;
+      }
+    }
+  }
+  if (streamError) throw new Error(streamError);
+  if (!result) throw new Error('The AI answer stopped in between. Please try again.');
+  return result;
 }
 
 // ------------------------------------------------------------- photo input
@@ -158,6 +213,27 @@ function listHtml(items, ordered = false) {
   return `<${tag}>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</${tag}>`;
 }
 
+// Remove repeated points: same or almost-same text should show once,
+// even if the AI wrote it in good points, tips and swaps.
+function normalisePoint(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+    .split(/\s+/).filter((w) => w.length > 2 &&
+      !['the','and','for','with','your','you','this','that','more','less'].includes(w));
+}
+function isRepeat(text, seen) {
+  const words = new Set(normalisePoint(text));
+  if (!words.size) return true;
+  for (const other of seen) {
+    const shared = [...words].filter((w) => other.has(w)).length;
+    if (shared / Math.min(words.size, other.size) >= 0.75) return true;
+  }
+  seen.push(words);
+  return false;
+}
+function dedupePoints(items, seen) {
+  return (items || []).filter((item) => !isRepeat(item, seen));
+}
+
 function macroHtml(label, value, unit, max) {
   const width = Math.max(0, Math.min(100, ((Number(value) || 0) / max) * 100));
   return `<div class="macro"><strong>${formatNumber(value)}${unit}</strong><span>${label}</span><div class="bar"><span style="width:${width}%"></span></div></div>`;
@@ -187,7 +263,6 @@ function consumptionHtml(result) {
     <div class="consumption-box" id="consumption-${escapeHtml(result.id)}">
       ${warning}
       <h3>Are you eating this?</h3>
-      <p class="muted">Only food you ate is counted in your dashboard.</p>
       <div class="consumption-buttons">
         <button type="button" class="eat-button ${result.consumed === true ? 'selected' : ''}" data-eat="${escapeHtml(result.id)}" data-consumed="true">Yes, I ate it</button>
         <button type="button" class="eat-button not ${result.consumed === false ? 'selected' : ''}" data-eat="${escapeHtml(result.id)}" data-consumed="false">No, not eating</button>
@@ -205,7 +280,7 @@ function quantityHtml(result) {
   if (!analysis && !hasGrams) return ''; // old saved result
   const rows = foods.map((food) => `
     <tr>
-      <td><strong>${escapeHtml(food.name)}</strong><br><span class="small">${escapeHtml(food.portion || '')}</span></td>
+      <td><strong>${escapeHtml(food.name)}</strong><br><span class="small">${escapeHtml(food.portion || '')}${food.note ? ` · ${escapeHtml(food.note)}` : ''}</span></td>
       <td>${Number(food.quantityGrams) > 0 ? `about ${formatNumber(food.quantityGrams)}g` : '—'}${food.quantityBasis ? `<br><span class="small">${escapeHtml(food.quantityBasis)}</span>` : ''}</td>
       <td class="quantity-cal">${formatNumber(food.calories)} cal<br><span class="small">${formatNumber(food.protein)}g protein</span></td>
     </tr>`).join('');
@@ -218,14 +293,12 @@ function quantityHtml(result) {
   return `
     <div class="quantity-box">
       <h3>Quantity analysis ${confidence}</h3>
-      ${analysis?.totalWeightGrams ? `<p>Total food: <strong>about ${formatNumber(analysis.totalWeightGrams)}g</strong> · <strong>${formatNumber(result.calories)} calories</strong></p>` : ''}
-      ${analysis?.summary ? `<p>${escapeHtml(analysis.summary)}</p>` : ''}
+      ${analysis?.totalWeightGrams ? `<p>Total food: <strong>about ${formatNumber(analysis.totalWeightGrams)}g</strong></p>` : ''}
       <table class="quantity-table">
         <thead><tr><th>Food</th><th>Quantity</th><th>Calories</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
       ${uncertain}
-      <p class="small">Quantity is a close guess from the photo, not exact. If it looks wrong, tap Retry or Correct it.</p>
     </div>`;
 }
 
@@ -236,8 +309,9 @@ function retryHtml(result, context) {
   const key = `${context}-${result.id}`;
   return `
     <div class="retry-box">
-      <h3>Answer looks wrong?</h3><p class="small">Retry the scan, or type/speak the correct food.</p>
-      <div class="retry-buttons">
+      <h3>Food predicted correctly?</h3>
+      <div class="retry-buttons three">
+        <button type="button" class="retry-button yes" data-predicted-yes="${escapeHtml(key)}">Yes, correct</button>
         <button type="button" class="retry-button" data-retry="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}">Retry</button>
         <button type="button" class="retry-button correct" data-correct-toggle="${escapeHtml(key)}">Correct it</button>
       </div>
@@ -251,23 +325,37 @@ function retryHtml(result, context) {
     </div>`;
 }
 
-function plateResultHtml(result, context = '') {
+function plateResultHtml(result, context = '', options = {}) {
   if (!result.isFood) {
     return `<article class="result-card"><h2>${escapeHtml(result.title)}</h2>${retryHtml(result, context)}<p>${escapeHtml(result.verdict || 'This does not look like food. Please add a clear plate photo.')}</p></article>`;
   }
 
-  const foods = result.foods.map((food) => `
-    <li>
-      <div><strong>${escapeHtml(food.name)}</strong><p>${escapeHtml(food.portion)}${Number(food.quantityGrams) > 0 ? ` · about ${formatNumber(food.quantityGrams)}g` : ''}${food.note ? ` · ${escapeHtml(food.note)}` : ''}</p></div>
-      <div class="food-numbers">${formatNumber(food.calories)} cal<br><span class="small">${formatNumber(food.protein)}g protein</span></div>
-    </li>`).join('');
+  // One clear place for each thing: foods live inside Quantity
+  // analysis. The separate foods list only shows for old results
+  // that have no quantity data, so nothing repeats.
+  const quantity = quantityHtml(result);
+  const foods = quantity ? '' : `
+      <h3>Foods in your plate</h3>
+      <ul class="food-list">${result.foods.map((food) => `
+        <li>
+          <div><strong>${escapeHtml(food.name)}</strong><p>${escapeHtml(food.portion)}${food.note ? ` · ${escapeHtml(food.note)}` : ''}</p></div>
+          <div class="food-numbers">${formatNumber(food.calories)} cal<br><span class="small">${formatNumber(food.protein)}g protein</span></div>
+        </li>`).join('')}</ul>`;
 
-  const swaps = result.swaps.map((swap) => `
+  // Good points, tips and swaps must not repeat each other or verdict.
+  const seen = [];
+  isRepeat(result.verdict, seen);
+  const goodPoints = dedupePoints(result.goodPoints, seen);
+  const tips = dedupePoints(result.tips, seen);
+  const swaps = (result.swaps || []).filter(
+    (swap) => !isRepeat(`${swap.tryThis} ${swap.why}`, seen));
+  const swapsHtml = swaps.map((swap) => `
     <div class="swap"><strong>Instead of ${escapeHtml(swap.instead)}, try ${escapeHtml(swap.tryThis)}.</strong><p>${escapeHtml(swap.why)}</p></div>`).join('');
 
+  const detailsOnly = options.detailsOnly;
   return `
     <article class="result-card">
-      <div class="score-row">
+      ${detailsOnly ? '' : `<div class="score-row">
         <div class="score-ring" style="--score:${Number(result.score) || 0}"><div><strong>${formatNumber(result.score)}</strong><span>health score</span></div></div>
         <div><h2>${escapeHtml(result.title)}</h2><p class="verdict">${escapeHtml(result.verdict)}</p></div>
       </div>
@@ -279,14 +367,13 @@ function plateResultHtml(result, context = '') {
         ${macroHtml('Fat', result.fat, 'g', 60)}
         ${macroHtml('Fibre', result.fibre, 'g', 20)}
         ${macroHtml('Sugar', result.sugar, 'g', 50)}
-      </div>
-      <h3>Foods in your plate</h3>
-      <ul class="food-list">${foods}</ul>
-      ${quantityHtml(result)}
-      ${result.goodPoints.length ? `<h3>Good points</h3>${listHtml(result.goodPoints)}` : ''}
-      ${result.tips.length ? `<h3>3 simple action tips</h3>${listHtml(result.tips, true)}` : ''}
-      ${swaps ? `<h3>Healthier swaps</h3>${swaps}` : ''}
-      ${consumptionHtml(result)}
+      </div>`}
+      ${foods}
+      ${quantity}
+      ${goodPoints.length ? `<h3>Good points</h3>${listHtml(goodPoints)}` : ''}
+      ${tips.length ? `<h3>Simple action tips</h3>${listHtml(tips, true)}` : ''}
+      ${swapsHtml ? `<h3>Healthier swaps</h3>${swapsHtml}` : ''}
+      ${detailsOnly ? '' : consumptionHtml(result)}
     </article>`;
 }
 
@@ -332,7 +419,7 @@ async function analyzePlate() {
   showLoading($('#plate-result'), 'Checking your plate…');
   setStatus('#scan-status', 'The AI is looking at your plate. This can take a little time.');
   try {
-    const result = await api('/api/analyze-plate', { method: 'POST', body: form });
+    const result = await apiStream('/api/analyze-plate/stream', form, $('#plate-result'), '/api/analyze-plate');
     state.lastPlateId = result.id;
     state.lastPlateFile = state.plateFile;
     state.lastPlateDescription = description;
@@ -368,7 +455,7 @@ async function getFridgeMeals() {
   showLoading($('#fridge-result'), 'Finding healthy meals…');
   setStatus('#fridge-status', 'The AI is checking your ingredients. This can take a little time.');
   try {
-    const result = await api('/api/fridge-meals', { method: 'POST', body: form });
+    const result = await apiStream('/api/fridge-meals/stream', form, $('#fridge-result'), '/api/fridge-meals');
     $('#fridge-result').innerHTML = fridgeResultHtml(result);
     setStatus('#fridge-status', 'Done. Your meal ideas are saved in History.');
     $('#fridge-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -410,7 +497,7 @@ function historyItemHtml(item) {
       <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 ${consumedBadge(item.consumed)}</p>
       ${retryHtml({ ...result, id: item.id }, 'history')}
       ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
-      <details><summary>See full result</summary>${plateResultHtml(result)}</details>
+      <details><summary>See full result</summary>${plateResultHtml(result, '', { detailsOnly: true })}</details>
     </article>`;
 }
 
@@ -483,7 +570,7 @@ async function retryScan(scanId, correction, button) {
   // Refresh the page area: old answer goes off first, loading shows,
   // then the new answer comes in the same place.
   if (context === 'history' && card) {
-    card.innerHTML = `<div class="loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${message}</p></div>`;
+    card.innerHTML = `<div class="loading-card" role="status" aria-live="polite"><div class="spinner" aria-hidden="true"></div><p>${message}</p><p class="stream-live" aria-live="polite"></p></div>`;
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else {
     showLoading($('#plate-result'), message);
@@ -497,14 +584,15 @@ async function retryScan(scanId, correction, button) {
   if (correction) form.append('correction', correction);
   button.disabled = true;
   try {
-    const result = await api(`/api/history/${scanId}/retry`, { method: 'POST', body: form });
+    const streamBox = context === 'history' && card ? card : $('#plate-result');
+    const result = await apiStream(`/api/history/${scanId}/retry/stream`, form, streamBox, `/api/history/${scanId}/retry`);
     if (context !== 'history' || String(state.lastPlateId) === String(scanId)) {
       $('#plate-result').innerHTML = plateResultHtml(result, 'scan');
       $('#plate-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
     setStatus('#scan-status', correction
-      ? 'Done. Answer updated with your correction.'
-      : 'Done. Answer updated.');
+      ? 'Done. Food prediction updated with your correction.'
+      : 'Done. Food prediction updated.');
     loadHistory();
   } catch (error) {
     if (context !== 'history') $('#plate-result').innerHTML = '';
@@ -545,19 +633,66 @@ function recordingMimeType() {
 
 async function toggleRecording(button) {
   if (activeRecording) {
-    if (activeRecording.button === button) activeRecording.recorder.stop();
+    if (activeRecording.button === button) {
+      activeRecording.recognition?.stop();
+      if (activeRecording.recorder) activeRecording.recorder.stop();
+      else finishSpeechOnly(button);
+    }
     return; // one recording at a time
   }
   const target = document.getElementById(button.dataset.mic);
   if (!target) return;
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  if (!canRecord && !Recognition) {
     micStatus(button, 'Voice is not supported in this browser. Please type instead.', true);
     return;
   }
+
+  // Live words while speaking: browser speech recognition shows
+  // interim words in the box as the user talks (streaming). The
+  // recording still goes to Groq Whisper on Stop for the final,
+  // more accurate text; if Whisper fails, the live words stay.
+  const baseText = target.value.trim();
+  let liveText = '';
+  let recognition = null;
+  if (Recognition) {
+    try {
+      recognition = new Recognition();
+      recognition.lang = 'en-IN';
+      recognition.interimResults = true;
+      recognition.continuous = true;
+      recognition.onresult = (event) => {
+        let finalText = '';
+        let interimText = '';
+        for (const item of event.results) {
+          if (item.isFinal) finalText += item[0].transcript;
+          else interimText += item[0].transcript;
+        }
+        liveText = `${finalText} ${interimText}`.trim();
+        target.value = [baseText, liveText].filter(Boolean).join(' ');
+        micStatus(button, 'Listening… your words are coming live. Tap Stop when done.');
+      };
+      recognition.onerror = () => { /* Whisper fallback still runs */ };
+      recognition.start();
+    } catch { recognition = null; }
+  }
+
+  if (!canRecord) {
+    // Speech-recognition-only browser: live words are the result.
+    activeRecording = { recorder: null, recognition, button, target, baseText,
+      get liveText() { return liveText; } };
+    button.classList.add('recording');
+    button.querySelector('span').textContent = 'Stop';
+    micStatus(button, 'Listening… your words are coming live. Tap Stop when done.');
+    return;
+  }
+
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
+    recognition?.stop();
     micStatus(button, 'Microphone permission is off. Please allow the microphone, or type instead.', true);
     return;
   }
@@ -577,31 +712,50 @@ async function toggleRecording(button) {
       : type.includes('ogg') ? 'ogg' : 'webm';
     const blob = new Blob(chunks, { type });
     if (!blob.size) {
-      micStatus(button, 'We could not hear any words. Please try again, or type instead.', true);
+      if (!liveText) micStatus(button, 'We could not hear any words. Please try again, or type instead.', true);
       return;
     }
     button.disabled = true;
-    micStatus(button, 'Turning your voice into words…');
+    micStatus(button, 'Checking your words…');
     try {
       const form = new FormData();
       form.append('audio', new File([blob], `voice.${extension}`, { type }));
       const result = await api('/api/transcribe', { method: 'POST', body: form });
       const heard = (result.text || '').trim();
-      if (!heard) throw new Error('We could not hear any words. Please try again, or type instead.');
-      target.value = target.value.trim() ? `${target.value.trim()} ${heard}` : heard;
+      if (!heard) throw new Error('empty');
+      target.value = [baseText, heard].filter(Boolean).join(' ');
       target.focus();
       micStatus(button, 'Done. Check the words, then continue.');
-    } catch (error) {
-      micStatus(button, error.message, true);
+    } catch {
+      // Keep the live-streamed words if Whisper could not finish.
+      if (liveText) {
+        target.value = [baseText, liveText].filter(Boolean).join(' ');
+        micStatus(button, 'Done. Check the words, then continue.');
+      } else {
+        micStatus(button, 'We could not hear any words. Please try again, or type instead.', true);
+      }
     } finally {
       button.disabled = false;
     }
   });
-  activeRecording = { recorder, button };
+  activeRecording = { recorder, recognition, button };
   recorder.start();
   button.classList.add('recording');
   button.querySelector('span').textContent = 'Stop';
   micStatus(button, 'Listening… speak now, then tap Stop.');
+}
+
+function finishSpeechOnly(button) {
+  const session = activeRecording;
+  activeRecording = null;
+  button.classList.remove('recording');
+  button.querySelector('span').textContent = 'Speak';
+  if (session?.liveText) {
+    session.target.focus();
+    micStatus(button, 'Done. Check the words, then continue.');
+  } else {
+    micStatus(button, 'We could not hear any words. Please try again, or type instead.', true);
+  }
 }
 
 // One click handler for consumed choice, Retry, and Correct it buttons,
@@ -610,6 +764,12 @@ document.addEventListener('click', async (event) => {
   const micButton = event.target.closest('[data-mic]');
   if (micButton) {
     toggleRecording(micButton);
+    return;
+  }
+  const yesButton = event.target.closest('[data-predicted-yes]');
+  if (yesButton) {
+    const box = yesButton.closest('.retry-box');
+    if (box) box.innerHTML = '<p class="predicted-ok">Great, food predicted correctly.</p>';
     return;
   }
   const toggle = event.target.closest('[data-correct-toggle]');

@@ -8,6 +8,8 @@ Then open http://localhost:8000
 from __future__ import annotations
 
 import base64
+import json
+import re
 import time
 from collections import defaultdict, deque
 from datetime import date
@@ -16,7 +18,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db, services, stt
@@ -80,11 +82,16 @@ def create_app(
     # one internet address. Kept in memory, so it is per running copy:
     # exact on Cloud Run (1 instance), a soft guard on Vercel.
     ai_call_times: dict[str, deque] = defaultdict(deque)
-    AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals", "/api/transcribe"}
+    AI_PATHS = {
+        "/api/analyze-plate", "/api/analyze-plate/stream",
+        "/api/fridge-meals", "/api/fridge-meals/stream",
+        "/api/transcribe",
+    }
     # Retry also calls the AI: /api/history/{id}/retry
     def is_ai_path(path: str) -> bool:
         return path in AI_PATHS or (
-            path.startswith("/api/history/") and path.endswith("/retry")
+            path.startswith("/api/history/")
+            and (path.endswith("/retry") or path.endswith("/retry/stream"))
         )
 
     def client_ip(request: Request) -> str:
@@ -170,6 +177,78 @@ def create_app(
         except (ValueError, TypeError):
             return None
 
+
+    # ------------------------------------------------------------ streaming
+    # SSE: the phone sees live progress while the model writes, then one
+    # final validated + saved result. A half answer is never saved.
+    def sse(event: str, data: dict) -> str:
+        return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+    def partial_fields(raw: str) -> dict:
+        """Pull finished title/verdict text out of partial JSON, safely."""
+        found = {}
+        for key in ("title", "verdict"):
+            match = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)"', raw)
+            if match:
+                try:
+                    found[key] = json.loads(f'"{match.group(1)}"')
+                except ValueError:
+                    pass
+        return found
+
+    async def stream_events(events, save_result):
+        yield sse("status", {"message": "AI is looking at your food…"})
+        last_sent = -1
+        try:
+            async for kind, payload in events:
+                if kind == "progress":
+                    raw = str(payload)
+                    # Send progress when new readable text appears or
+                    # the answer grew a good chunk (not every token).
+                    fields = partial_fields(raw)
+                    if len(raw) - last_sent >= 60 or fields:
+                        last_sent = len(raw)
+                        yield sse("progress", {"chars": len(raw), **fields})
+                elif kind == "result":
+                    saved = save_result(payload)
+                    yield sse("result", saved.model_dump())
+        except (LLMError, LLMNotConfigured) as exc:
+            message = exc.message if isinstance(exc, LLMError) else str(exc)
+            yield sse("error", {"error": message})
+
+    def streaming_response(events, save_result) -> StreamingResponse:
+        return StreamingResponse(
+            stream_events(events, save_result),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    def save_plate(result, image_input, text, fix, day) -> SavedPlateResult:
+        scan_id, created_at = store.insert_scan(
+            kind="plate", local_date=day, title=result.title,
+            calories=result.calories if result.isFood else 0,
+            protein=result.protein if result.isFood else 0,
+            score=result.score,
+            image_data_url=image_input.data_url if image_input else None,
+            result=result.model_dump(), description=text, correction=fix,
+        )
+        return SavedPlateResult(
+            **result.model_dump(), id=scan_id, localDate=day,
+            createdAt=created_at, consumed=None,
+        )
+
+    def save_fridge(result, image_input, day) -> SavedFridgeResult:
+        scan_id, created_at = store.insert_scan(
+            kind="fridge", local_date=day, title="Fridge meal ideas",
+            calories=0, protein=0, score=None,
+            image_data_url=image_input.data_url if image_input else None,
+            result=result.model_dump(),
+        )
+        return SavedFridgeResult(
+            **result.model_dump(), id=scan_id, localDate=day,
+            createdAt=created_at,
+        )
+
     # ------------------------------------------------------------------ API
 
     @app.get("/api/health", response_model=HealthResponse)
@@ -221,6 +300,29 @@ def create_app(
             consumed=None,  # user chooses after seeing the result
         )
 
+
+
+    @app.post("/api/analyze-plate/stream")
+    async def analyze_plate_stream(
+        image: Optional[UploadFile] = File(default=None),
+        description: Optional[str] = Form(default=None),
+        correction: Optional[str] = Form(default=None),
+        local_date: Optional[str] = Form(default=None),
+    ):
+        image_input = await read_image(image)
+        text = (description or "").strip() or None
+        fix = (correction or "").strip() or None
+        if image_input is None and text is None and fix is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Please add a plate photo or write what you ate.",
+            )
+        day = clean_local_date(local_date)
+        provider = resolve_provider()
+        return streaming_response(
+            services.analyze_plate_stream(provider, text, image_input, correction=fix),
+            lambda result: save_plate(result, image_input, text, fix, day),
+        )
 
     @app.post("/api/transcribe", response_model=TranscribeResponse)
     async def transcribe(audio: UploadFile = File(...)) -> TranscribeResponse:
@@ -287,6 +389,27 @@ def create_app(
         )
         return SavedFridgeResult(
             **result.model_dump(), id=scan_id, localDate=day, createdAt=created_at
+        )
+
+
+    @app.post("/api/fridge-meals/stream")
+    async def fridge_meals_stream(
+        image: Optional[UploadFile] = File(default=None),
+        ingredients: Optional[str] = Form(default=None),
+        local_date: Optional[str] = Form(default=None),
+    ):
+        image_input = await read_image(image)
+        text = (ingredients or "").strip() or None
+        if image_input is None and text is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Please add a fridge photo or write your ingredients.",
+            )
+        day = clean_local_date(local_date)
+        provider = resolve_provider()
+        return streaming_response(
+            services.fridge_meals_stream(provider, text, image_input),
+            lambda result: save_fridge(result, image_input, day),
         )
 
     @app.get("/api/history", response_model=list[HistoryItem])
@@ -356,6 +479,55 @@ def create_app(
             localDate=updated["localDate"],
             createdAt=updated["createdAt"],
             consumed=updated["consumed"],
+        )
+
+
+    @app.post("/api/history/{scan_id}/retry/stream")
+    async def retry_scan_stream(
+        scan_id: int,
+        image: Optional[UploadFile] = File(default=None),
+        description: Optional[str] = Form(default=None),
+        correction: Optional[str] = Form(default=None),
+    ):
+        scan = store.get_scan(scan_id)
+        if scan is None:
+            raise HTTPException(status_code=404, detail="This scan was not found.")
+        if scan["kind"] != "plate":
+            raise HTTPException(
+                status_code=422, detail="Only plate scans can be retried."
+            )
+        image_input = await read_image(image) or image_from_data_url(
+            scan.get("imageDataUrl")
+        )
+        text = (description or "").strip() or scan.get("description")
+        fix = (correction or "").strip() or None
+        if image_input is None and not text and not fix:
+            raise HTTPException(
+                status_code=422,
+                detail="This old scan has no photo or words saved. "
+                "Please scan the plate again.",
+            )
+        provider = resolve_provider()
+
+        def save_retry(result) -> SavedPlateResult:
+            updated = store.update_scan(
+                scan_id, title=result.title,
+                calories=result.calories if result.isFood else 0,
+                protein=result.protein if result.isFood else 0,
+                score=result.score, result=result.model_dump(),
+                image_data_url=image_input.data_url if image_input else None,
+                description=text, correction=fix,
+            )
+            return SavedPlateResult(
+                **result.model_dump(), id=scan_id,
+                localDate=updated["localDate"],
+                createdAt=updated["createdAt"],
+                consumed=updated["consumed"],
+            )
+
+        return streaming_response(
+            services.analyze_plate_stream(provider, text, image_input, correction=fix),
+            save_retry,
         )
 
     @app.get("/api/dashboard", response_model=DashboardSummary)

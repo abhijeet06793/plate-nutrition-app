@@ -10,7 +10,10 @@ SYSTEM_PROMPT = (
     "sentences, no hard words. If you must use a hard word, explain it in "
     "easy words in the same sentence. Nutrition numbers from a photo or "
     "words are a close guess, never a medical report. "
-    "Reply with ONE JSON object only. No markdown, no extra text."
+    "Reply with ONE JSON object only. No markdown, no extra text. "
+    "Never repeat the same point in two places: verdict, goodPoints, "
+    "tips, swaps and quantityAnalysis.summary must each say something "
+    "different, and summary must not repeat the verdict or food names."
 )
 
 PLATE_SCHEMA_HINT = """{

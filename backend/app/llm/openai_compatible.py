@@ -13,8 +13,9 @@ models, verified against https://openrouter.ai/api/v1/models.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from typing import Awaitable, Callable, Optional
+from typing import AsyncIterator, Awaitable, Callable, Optional
 
 import httpx
 
@@ -134,6 +135,90 @@ class OpenAICompatibleProvider:
                     # Real config errors (bad key etc.): fail fast, clearly.
                     raise provider_http_error(response.status_code)
 
+        raise last_error or LLMError(ALL_BUSY_MESSAGE, status_code=503)
+
+
+    async def stream_complete(
+        self, system: str, user: str, image: Optional[ImageInput] = None
+    ) -> AsyncIterator[str]:
+        """Yield answer text pieces as the model writes them (SSE).
+
+        Same retry/fallback idea as complete(), but a retry is only
+        possible before the first piece arrives; after that we must not
+        restart, or the user would see the answer twice.
+        """
+        content: list[dict] = [{"type": "text", "text": user}]
+        if image is not None:
+            content.append(
+                {"type": "image_url", "image_url": {"url": image.data_url}}
+            )
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        url = f"{self._base_url}/chat/completions"
+        last_error: Optional[LLMError] = None
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport
+        ) as client:
+            for model_index, model in enumerate(self._models_to_try()):
+                attempts = 3 if model_index == 0 else 1
+                for attempt in range(1, attempts + 1):
+                    if attempt > 1:
+                        await self._sleep(BACKOFF_SECONDS[attempt - 2])
+                    payload = {
+                        "model": model,
+                        "temperature": 0.2,
+                        "stream": True,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": content},
+                        ],
+                    }
+                    yielded = False
+                    try:
+                        async with client.stream(
+                            "POST", url, json=payload, headers=headers
+                        ) as response:
+                            if response.status_code != 200:
+                                await response.aread()
+                                logger.warning(
+                                    "LLM stream failed model=%s attempt=%s status=%s",
+                                    model, attempt, response.status_code,
+                                )
+                                if response.status_code in TRANSIENT_STATUSES or (
+                                    response.status_code in (400, 404)
+                                    and len(self._models_to_try()) > 1
+                                ):
+                                    last_error = LLMError(
+                                        ALL_BUSY_MESSAGE, status_code=503
+                                    )
+                                    continue
+                                raise provider_http_error(response.status_code)
+                            async for line in response.aiter_lines():
+                                if not line.startswith("data:"):
+                                    continue
+                                data = line[5:].strip()
+                                if data == "[DONE]":
+                                    break
+                                try:
+                                    delta = json.loads(data)["choices"][0]["delta"]
+                                except (ValueError, KeyError, IndexError, TypeError):
+                                    continue
+                                piece = delta.get("content") or ""
+                                if piece:
+                                    yielded = True
+                                    yield piece
+                    except httpx.HTTPError:
+                        if yielded:
+                            raise LLMError(
+                                "The connection stopped while the AI was "
+                                "answering. Please try again.",
+                                status_code=503,
+                            )
+                        last_error = LLMError(ALL_BUSY_MESSAGE, status_code=503)
+                        continue
+                    if yielded:
+                        return
+                    last_error = LLMError(ALL_BUSY_MESSAGE, status_code=503)
         raise last_error or LLMError(ALL_BUSY_MESSAGE, status_code=503)
 
     @staticmethod

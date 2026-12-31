@@ -7,6 +7,7 @@ fake results anywhere: without a configured model it returns HTTP 503.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Optional
@@ -96,6 +97,12 @@ class FakeProvider:
             corrected["protein"] = 20
             return json.dumps(corrected)
         return json.dumps(PLATE_JSON)
+
+    async def stream_complete(self, system, user, image=None):
+        # TEST-ONLY: yield the same answer in small pieces.
+        text = await self.complete(system, user, image)
+        for index in range(0, len(text), 40):
+            yield text[index:index + 40]
 
 
 @pytest.fixture()
@@ -666,3 +673,67 @@ def test_stt_groq_request_and_errors():
         asyncio.run(stt.transcribe_audio(
             not_groq, b"audio-bytes", "voice.webm", "audio/webm",
         ))
+
+
+def test_analyze_plate_stream_progress_then_saved_result(client: TestClient):
+    response = client.post(
+        "/api/analyze-plate/stream",
+        data={"description": "dal and rice", "local_date": "2026-12-31"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: status" in response.text
+    assert "event: progress" in response.text
+    assert '"title": "Test Thali"' in response.text  # live partial field
+    assert "event: result" in response.text
+    # Saved exactly once, same as the normal endpoint.
+    history = client.get("/api/history").json()
+    assert len(history) == 1
+    assert history[0]["result"]["title"] == "Test Thali"
+
+
+def test_retry_stream_updates_same_scan(client: TestClient):
+    created = client.post(
+        "/api/analyze-plate",
+        data={"description": "dal and rice", "local_date": "2026-12-31"},
+    ).json()
+    response = client.post(
+        f"/api/history/{created['id']}/retry/stream",
+        data={"correction": "2 roti, dal, no rice"},
+    )
+    assert response.status_code == 200
+    assert "event: result" in response.text
+    assert "Corrected Thali" in response.text
+    history = client.get("/api/history").json()
+    assert len(history) == 1
+    assert history[0]["id"] == created["id"]
+
+
+def test_provider_stream_parses_sse_pieces():
+    import httpx
+    from backend.app.llm.openai_compatible import OpenAICompatibleProvider
+
+    def sse_piece(text):
+        return 'data: ' + json.dumps(
+            {'choices': [{'delta': {'content': text}}]}
+        ) + chr(10) + chr(10)
+
+    body = sse_piece('{"ok":') + sse_piece(' true}') + 'data: [DONE]' + chr(10) + chr(10)
+
+    def handler(request):
+        request.read()
+        assert b'"stream":true' in request.content
+        return httpx.Response(
+            200, text=body, headers={"content-type": "text/event-stream"}
+        )
+
+    provider = OpenAICompatibleProvider(
+        model="qwen/qwen3.8-27b", api_key="k",
+        base_url="https://api.groq.com/openai/v1", timeout=10,
+        _transport=httpx.MockTransport(handler),
+    )
+
+    async def collect():
+        return [piece async for piece in provider.stream_complete("s", "u")]
+
+    assert "".join(asyncio.run(collect())) == '{"ok": true}'
