@@ -99,10 +99,15 @@ curl http://localhost:8000/api/health
 | `anthropic` | *(empty = Anthropic default)* | Anthropic Claude |
 
 `LLM_MODEL` is the exact multimodal model name at that provider.
-Chosen setup for this app: OpenRouter with the free multimodal model
-`google/gemma-4-31b-it:free` (`LLM_PROVIDER=openai_compatible`,
-`LLM_BASE_URL=https://openrouter.ai/api/v1`). Free OpenRouter models have
-a daily request limit, so a busy day can return a rate-limit error.
+Chosen setup for this app: OpenRouter free router, `LLM_MODEL=openrouter/free`
+(`LLM_PROVIDER=openai_compatible`,
+`LLM_BASE_URL=https://openrouter.ai/api/v1`). The router picks a free
+model that supports the request (image + text), so the exact model can
+change from call to call. The earlier free Gemma 4 31B model
+(`google/gemma-4-31b-it:free`) was busy on two live tests on
+31 Dec 2026; after switching to the router, a live test succeeded.
+Free OpenRouter models have a daily request limit, so a busy day can
+still return a rate-limit error.
 `LLM_API_KEY` stays on the server only — it is never sent to the browser.
 For a local server with no key check, put any value, for example `local`.
 
@@ -187,7 +192,7 @@ Real limits to know:
 | Variable | Value |
 |---|---|
 | `LLM_PROVIDER` | `openai_compatible` |
-| `LLM_MODEL` | `google/gemma-4-31b-it:free` |
+| `LLM_MODEL` | `openrouter/free` |
 | `LLM_API_KEY` | Your OpenRouter API key |
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1` |
 | `DATABASE_URL` | Neon connection string from step 1 |
