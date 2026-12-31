@@ -7,7 +7,6 @@ Then open http://localhost:8000
 
 from __future__ import annotations
 
-import hmac
 import time
 from collections import defaultdict, deque
 from datetime import date
@@ -58,12 +57,9 @@ def create_app(
     )
 
     # ------------------------------------------------------- public safety
-    # The hosted URL is public, so two simple guards protect the LLM key:
-    # 1. Access code: if APP_ACCESS_CODE is set, every /api/* call except
-    #    /api/health must send it in the X-App-Access-Code header.
-    # 2. Rate limit: at most ai_rate_limit_per_hour AI calls per hour from
-    #    one internet address. Kept in memory, so it is per running copy:
-    #    exact on Cloud Run (1 instance), a soft guard on Vercel.
+    # Rate limit: at most ai_rate_limit_per_hour AI calls per hour from
+    # one internet address. Kept in memory, so it is per running copy:
+    # exact on Cloud Run (1 instance), a soft guard on Vercel.
     ai_call_times: dict[str, deque] = defaultdict(deque)
     AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals"}
 
@@ -78,15 +74,6 @@ def create_app(
     async def guard_public_url(request: Request, call_next):
         path = request.url.path
         if request.method != "OPTIONS" and path.startswith("/api/"):
-            access_code = settings.app_access_code.strip()
-            if access_code and path != "/api/health":
-                sent = request.headers.get("x-app-access-code", "")
-                # compare_digest checks safely, without leaking timing.
-                if not hmac.compare_digest(sent, access_code):
-                    return JSONResponse(
-                        status_code=401,
-                        content={"error": "Please enter the app access code."},
-                    )
             if request.method == "POST" and path in AI_PATHS:
                 now = time.monotonic()
                 times = ai_call_times[client_ip(request)]

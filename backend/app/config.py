@@ -51,9 +51,6 @@ class Settings:
     llm_base_url: str = ""
     # Postgres URL for cloud hosting (Neon free). Empty = local SQLite file.
     database_url: str = ""
-    # Optional code that protects the public URL. Empty = no code needed
-    # (fine on your own computer, not fine on the public internet).
-    app_access_code: str = ""
     # Safety limit: AI calls per hour from one internet address.
     ai_rate_limit_per_hour: int = 30
     db_path: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "plate.db")
@@ -99,6 +96,5 @@ def load_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_base_url=os.getenv("LLM_BASE_URL", ""),
         database_url=os.getenv("DATABASE_URL", ""),
-        app_access_code=os.getenv("APP_ACCESS_CODE", ""),
         db_path=Path(db_path) if db_path else default_db_path(),
     )

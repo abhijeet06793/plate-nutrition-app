@@ -9,8 +9,7 @@
   3. Show the answer that comes back.
 
   All real work (AI model call, saving history, goals) happens in the
-  Python backend. Only the app access code (if the public URL needs
-  one) is saved in this browser.
+  Python backend.
 */
 
 const COMMON_INGREDIENTS = [
@@ -58,43 +57,11 @@ function setStatus(selector, message, isError = false) {
   element.classList.toggle('error', isError);
 }
 
-// Access code: only needed when the backend is on a public URL and
-// APP_ACCESS_CODE is set there. The code is asked once, saved in this
-// browser, and sent with every API call. It is not the LLM key.
-let accessCodePrompt = null; // one prompt, even if two calls fail together
-
-function askAccessCode() {
-  if (!accessCodePrompt) {
-    accessCodePrompt = Promise.resolve().then(() => {
-      const code = window.prompt('Please enter the app access code:');
-      accessCodePrompt = null;
-      if (code && code.trim()) {
-        localStorage.setItem('plateAccessCode', code.trim());
-        return code.trim();
-      }
-      return null;
-    });
-  }
-  return accessCodePrompt;
-}
-
 // One place that talks to the Python backend and turns errors into
 // simple-English messages for the user.
-async function api(path, options = {}, alreadyRetried = false) {
-  const headers = { ...(options.headers || {}) };
-  const savedCode = localStorage.getItem('plateAccessCode');
-  if (savedCode) headers['X-App-Access-Code'] = savedCode;
-
-  const response = await fetch(path, { ...options, headers });
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
   const payload = await response.json().catch(() => ({}));
-
-  // 401 means the backend wants the access code. Ask once, then retry.
-  if (response.status === 401 && !alreadyRetried) {
-    localStorage.removeItem('plateAccessCode');
-    const code = await askAccessCode();
-    if (code) return api(path, options, true);
-    throw new Error('Access code is needed to use this app.');
-  }
   if (!response.ok) {
     let message = payload.error || payload.detail || 'Something went wrong. Please try again.';
     if (Array.isArray(message)) message = message[0]?.msg || 'Please check your input and try again.';

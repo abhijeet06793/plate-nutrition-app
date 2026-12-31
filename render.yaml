@@ -26,6 +26,3 @@ services:
       # Postgres URL for permanent history (empty = temporary SQLite).
       - key: DATABASE_URL
         sync: false
-      # Secret code that protects the public URL.
-      - key: APP_ACCESS_CODE
-        sync: false

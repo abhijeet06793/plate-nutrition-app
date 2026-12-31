@@ -138,7 +138,7 @@ Tests use a fake provider that exists only inside the test file, so they
 run with no API key and no network. They cover health (key never leaks),
 plate analysis + history + today, image upload, fridge meals, goals,
 delete, the JSON repair retry, validation errors, and the
-missing-config 503, the access-code guard, and the AI rate limit.
+missing-config 503, and the AI rate limit.
 
 ## Docker
 
@@ -169,8 +169,7 @@ Real limits to know:
   it, the app falls back to a temporary SQLite file in `/tmp` and
   history is lost when the app restarts.
 - The per-address AI rate limit (30/hour) is kept in memory, so on
-  Vercel it is a soft guard per running copy. The access code is
-  the main protection for your LLM key.
+  Vercel it is a soft guard per running copy.
 
 ### 1. Create the free Postgres database (Neon)
 
@@ -196,18 +195,12 @@ Real limits to know:
 | `LLM_API_KEY` | Your OpenRouter API key |
 | `LLM_BASE_URL` | `https://openrouter.ai/api/v1` |
 | `DATABASE_URL` | Neon connection string from step 1 |
-| `APP_ACCESS_CODE` | A long secret code only you know |
-
-`APP_ACCESS_CODE` protects the public link: the app asks for the
-code once on your phone, then remembers it there. Without it,
-anyone who finds the link could use your LLM key.
 
 3. Deploy. Then open `https://<your-project>.vercel.app/api/health`
    — it should show `"configured":true` with the provider and
    model names, and never the key.
-4. On your iPhone, open the Vercel link in Safari, enter the
-   access code once, then Share -> **Add to Home Screen**. It
-   opens like a phone app.
+4. On your iPhone, open the Vercel link in Safari, then
+   Share -> **Add to Home Screen**. It opens like a phone app.
 
 Free OpenRouter models have a daily request limit, so a busy day
 can return a rate-limit error from the model, separate from
@@ -246,12 +239,9 @@ Never put secrets in this repo. In Google Cloud Console go to
 | `LLM_API_KEY` | Your provider API key |
 | `LLM_BASE_URL` | Provider address, or empty for the default |
 | `DATABASE_URL` | Neon connection string from step 1 |
-| `APP_ACCESS_CODE` | A long secret code only you know |
 
-`APP_ACCESS_CODE` protects the public link: the app asks for the code
-once on your phone, then remembers it there. Without it, anyone who
-finds the link could use your LLM key. The backend also limits AI
-calls to 30 per hour from one internet address.
+The backend limits AI calls to 30 per hour from one internet
+address.
 
 ### 3. Deploy
 
@@ -268,14 +258,13 @@ gcloud run deploy plate-nutrition-app \
   --memory 512Mi \
   --concurrency 10 \
   --timeout 180 \
-  --set-secrets LLM_PROVIDER=LLM_PROVIDER:latest,LLM_MODEL=LLM_MODEL:latest,LLM_API_KEY=LLM_API_KEY:latest,LLM_BASE_URL=LLM_BASE_URL:latest,DATABASE_URL=DATABASE_URL:latest,APP_ACCESS_CODE=APP_ACCESS_CODE:latest
+  --set-secrets LLM_PROVIDER=LLM_PROVIDER:latest,LLM_MODEL=LLM_MODEL:latest,LLM_API_KEY=LLM_API_KEY:latest,LLM_BASE_URL=LLM_BASE_URL:latest,DATABASE_URL=DATABASE_URL:latest
 ```
 
 What the settings mean:
 
 - `--region asia-south1` — Mumbai region, close to India.
-- `--allow-unauthenticated` — anyone can open the link; the app access
-  code is what protects the API and your LLM key.
+- `--allow-unauthenticated` — anyone can open the link.
 - `--min-instances 0` — scale to zero when idle. This is what keeps
   personal use inside the free quota. First request after sleep is
   slower while the container wakes.
@@ -289,7 +278,7 @@ What the settings mean:
 
 You can also set the same values as plain environment variables on the
 Cloud Run service instead of Secret Manager, but Secret Manager is the
-safer home for the API key, database URL, and access code.
+safer home for the API key and database URL.
 
 For continuous deploy from GitHub, `cloudbuild.yaml` in this repo
 builds the Dockerfile and deploys with the same settings. Create a
@@ -304,14 +293,14 @@ already set on the service are kept.
 - Set a **budget alert** in Google Cloud Billing (for example ₹100)
   so you get an email early. Important: a budget alert only warns
   you — it is **not a hard cap** and does not stop billing by itself.
-  `--max-instances 1` and the access code are your real cost guards.
+  `--max-instances 1` is your real cost guard.
 - The LLM provider charges separately per scan, unless you pick a
   model with a free quota. Free hosting does not make the model free.
 
 ### 5. Use it on your iPhone
 
-Open the Cloud Run HTTPS link in Safari, enter the access code once,
-then Share -> **Add to Home Screen**. It opens like a phone app.
+Open the Cloud Run HTTPS link in Safari, then
+Share -> **Add to Home Screen**. It opens like a phone app.
 
 ## Notes
 

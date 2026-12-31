@@ -208,24 +208,11 @@ def make_client(tmp_path: Path, **overrides) -> TestClient:
     return TestClient(create_app(settings=settings, provider=FakeProvider()))
 
 
-def test_access_code_protects_api_but_not_health(tmp_path: Path):
-    protected = make_client(tmp_path, app_access_code="my-secret-code")
-
-    # Health stays open so the host can check the app is alive.
-    assert protected.get("/api/health").status_code == 200
-    # No code and wrong code are both refused.
-    assert protected.get("/api/history").status_code == 401
-    wrong = protected.get(
-        "/api/history", headers={"X-App-Access-Code": "wrong-code"}
-    )
-    assert wrong.status_code == 401
-    assert "access code" in wrong.json()["error"]
-    # The right code works, also for AI calls.
-    headers = {"X-App-Access-Code": "my-secret-code"}
-    assert protected.get("/api/history", headers=headers).status_code == 200
-    created = protected.post(
-        "/api/analyze-plate", data={"description": "dal"}, headers=headers
-    )
+def test_api_is_open_without_access_code(tmp_path: Path):
+    client = make_client(tmp_path)
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/history").status_code == 200
+    created = client.post("/api/analyze-plate", data={"description": "dal"})
     assert created.status_code == 200
 
 
