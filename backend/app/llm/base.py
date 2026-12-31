@@ -62,12 +62,12 @@ def provider_http_error(status: int) -> LLMError:
     if status in (401, 403):
         return LLMError(
             "The AI provider did not accept the API key. "
-            "Please check LLM_API_KEY in the .env file."
+            "Please check the server setup."
         )
     if status == 404:
         return LLMError(
             "The AI provider could not find this model. "
-            "Please check LLM_MODEL and LLM_BASE_URL in the .env file."
+            "Please check the server setup."
         )
     if status == 429:
         return LLMError(

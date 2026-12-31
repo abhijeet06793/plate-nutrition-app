@@ -38,28 +38,36 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, .photo-box:fo
 }
 .app { width: min(100%, 680px); margin: 0 auto; padding: max(10px, env(safe-area-inset-top)) 11px 92px; }
 
-/* Hero */
+/* Hero / start banner */
 .hero {
-  position: relative; display: flex; justify-content: space-between; gap: 14px; align-items: center;
-  padding: 16px 16px; border-radius: 24px; color: #fff; overflow: hidden;
-  background: linear-gradient(135deg, var(--green-950) 0%, var(--green-900) 46%, #166534 72%, #65a30d 115%);
-  box-shadow: var(--shadow);
+  position: relative; display: flex; justify-content: space-between; gap: 12px; align-items: center;
+  padding: 18px 16px 16px; border-radius: 26px; color: #fff; overflow: hidden; isolation: isolate;
+  background:
+    radial-gradient(16rem 10rem at 92% -20%, rgba(163,230,53,.55), transparent 65%),
+    radial-gradient(13rem 9rem at -10% 115%, rgba(251,191,36,.38), transparent 65%),
+    linear-gradient(130deg, #03240f 0%, #14532d 48%, #166534 76%, #4d7c0f 118%);
+  box-shadow: 0 22px 48px rgba(4,36,15,.32), inset 0 1px 0 rgba(255,255,255,.22);
+  border: 1px solid rgba(255,255,255,.16);
 }
-.hero::before, .hero::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
-.hero::before { width: 240px; height: 240px; right: -70px; top: -110px; background: radial-gradient(circle, rgba(163,230,53,.45), transparent 68%); }
-.hero::after { width: 180px; height: 180px; left: -60px; bottom: -110px; background: radial-gradient(circle, rgba(251,191,36,.30), transparent 68%); }
+.hero::before { content: ""; position: absolute; inset: auto -30px -64px auto; width: 190px; height: 190px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(163,230,53,.35), transparent 68%); pointer-events: none; }
+.hero::after { content: ""; position: absolute; left: 38%; top: -70px; width: 150px; height: 150px; border-radius: 50%;
+  border: 1.5px solid rgba(255,255,255,.14); box-shadow: 0 0 0 18px rgba(255,255,255,.04), 0 0 0 38px rgba(255,255,255,.03); pointer-events: none; }
 .hero > * { position: relative; z-index: 1; }
-.hero h1 { margin: 2px 0 5px; font-size: clamp(1.45rem, 6vw, 1.95rem); line-height: 1.02; letter-spacing: -.035em; font-weight: 850; }
-.hero p { margin: 0; max-width: 27rem; color: #d9f5e2; font-size: .88rem; }
-.eyebrow { color: var(--lime) !important; font-size: .68rem; font-weight: 850; letter-spacing: .16em; text-transform: uppercase; }
-.hero-mark { flex: 0 0 auto; width: clamp(60px, 16vw, 84px); filter: drop-shadow(0 14px 18px rgba(0,0,0,.28)); animation: floaty 5s ease-in-out infinite; }
+.hero-copy { min-width: 0; }
+.hero h1 { margin: 3px 0 5px; font-size: clamp(1.5rem, 6.4vw, 2rem); line-height: 1; letter-spacing: -.04em; font-weight: 880; text-shadow: 0 2px 14px rgba(0,0,0,.25); }
+.hero-sub { margin: 0; max-width: 24rem; color: #dcf7e5; font-size: .86rem; line-height: 1.38; }
+.eyebrow { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--lime); font-size: .66rem; font-weight: 860; letter-spacing: .15em; text-transform: uppercase; }
+.hero-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 4px rgba(163,230,53,.22); }
+.hero-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
+.hero-chip { padding: 4px 9px; border-radius: 999px; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.20);
+  backdrop-filter: blur(8px); font-size: .7rem; font-weight: 700; color: #ecfdf5; white-space: nowrap; }
+.hero-chip-today { background: linear-gradient(135deg, rgba(163,230,53,.92), rgba(101,163,13,.92)); color: #102a12; border-color: transparent; font-weight: 820; }
+.hero-mark { flex: 0 0 auto; width: clamp(86px, 24vw, 118px); filter: drop-shadow(0 16px 20px rgba(0,0,0,.32)); animation: floaty 5s ease-in-out infinite; }
 .hero-mark svg { width: 100%; height: auto; display: block; }
 @keyframes floaty { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-5px) rotate(1.5deg); } }
-.model-status {
-  display: inline-block; margin-top: 10px !important; padding: 4px 10px; border-radius: 999px;
-  background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.22);
-  backdrop-filter: blur(8px); font-size: .72rem !important; font-weight: 650; color: #ecfdf5 !important;
-}
+@media (max-width: 380px) { .hero { padding: 15px 13px 13px; } .hero-mark { width: 76px; } .hero-chip { font-size: .66rem; padding: 3px 7px; } }
+@media (prefers-reduced-motion: reduce) { .hero-mark { animation: none; } }
 
 /* Views + cards */
 .view { display: none; padding-top: 10px; }

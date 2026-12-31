@@ -509,6 +509,7 @@ async function loadHistory() {
       api(`/api/dashboard?local_date=${localDateKey()}`),
     ]);
     renderDashboard(dashboard);
+    loadHeroToday();
 
     $('#today-calories').textContent = formatNumber(today.calories);
     $('#today-protein').textContent = `${formatNumber(today.protein)}g`;
@@ -606,7 +607,7 @@ async function retryScan(scanId, correction, button) {
 
 // ---------------------------------------------------------- voice input
 // Tap Speak, talk, tap Stop. The recording goes to the Python
-// backend, Groq Whisper turns it into text, and the text lands in
+// backend, the voice service turns it into text, and the text lands in
 // the typing box. The user checks it before submitting, so speech
 // is never sent to the AI without the user seeing it first.
 let activeRecording = null;
@@ -623,7 +624,7 @@ function micStatus(button, message, isError = false) {
 }
 
 function recordingMimeType() {
-  // iPhone Safari records MP4; Chrome records WebM. Groq takes both.
+  // iPhone Safari records MP4; Chrome records WebM. the voice service takes both.
   const choices = [
     'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm',
     'audio/ogg;codecs=opus', 'audio/ogg',
@@ -651,8 +652,8 @@ async function toggleRecording(button) {
 
   // Live words while speaking: browser speech recognition shows
   // interim words in the box as the user talks (streaming). The
-  // recording still goes to Groq Whisper on Stop for the final,
-  // more accurate text; if Whisper fails, the live words stay.
+  // recording still goes to the voice service on Stop for the final,
+  // more accurate text; if voice service fails, the live words stay.
   const baseText = target.value.trim();
   let liveText = '';
   let recognition = null;
@@ -673,7 +674,7 @@ async function toggleRecording(button) {
         target.value = [baseText, liveText].filter(Boolean).join(' ');
         micStatus(button, 'Listening… your words are coming live. Tap Stop when done.');
       };
-      recognition.onerror = () => { /* Whisper fallback still runs */ };
+      recognition.onerror = () => { /* voice fallback still runs */ };
       recognition.start();
     } catch { recognition = null; }
   }
@@ -727,7 +728,7 @@ async function toggleRecording(button) {
       target.focus();
       micStatus(button, 'Done. Check the words, then continue.');
     } catch {
-      // Keep the live-streamed words if Whisper could not finish.
+      // Keep the live-streamed words if voice service could not finish.
       if (liveText) {
         target.value = [baseText, liveText].filter(Boolean).join(' ');
         micStatus(button, 'Done. Check the words, then continue.');
@@ -846,16 +847,19 @@ async function saveGoals() {
   }
 }
 
-// Shows whether the AI model is set up on the backend (never the key).
-async function loadModelStatus() {
-  const element = $('#model-status');
+// Banner today chip: calories/protein eaten today. No model details shown.
+async function loadHeroToday() {
+  const element = $('#hero-today');
+  if (!element) return;
   try {
-    const health = await api('/api/health');
-    element.textContent = health.configured
-      ? `AI model ready: ${health.model || 'configured'}`
-      : 'AI model is not set up yet. Add it in the .env file.';
+    const today = await api(`/api/today?local_date=${localDateKey()}`);
+    const cal = Math.round(today.calories || 0);
+    const protein = Math.round(today.protein || 0);
+    element.textContent = cal > 0
+      ? `Today: ${cal} cal \u00b7 ${protein}g protein`
+      : 'Today: no meal counted yet';
   } catch {
-    element.textContent = 'Backend is not reachable.';
+    element.textContent = 'Scan a plate to start today';
   }
 }
 
@@ -911,5 +915,5 @@ $('#analyze-plate').addEventListener('click', analyzePlate);
 $('#get-fridge-meals').addEventListener('click', getFridgeMeals);
 $('#save-goals').addEventListener('click', saveGoals);
 
-loadModelStatus();
+loadHeroToday();
 loadHistory();

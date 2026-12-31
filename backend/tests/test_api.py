@@ -123,8 +123,9 @@ def test_health_never_leaks_key(client: TestClient):
     body = response.json()
     assert body["ok"] is True
     assert body["configured"] is True
-    assert body["provider"] == "openai_compatible"
-    assert body["model"] == "fake-model"
+    # Provider/model names are private: health shows readiness only.
+    assert set(body) == {"ok", "configured"}
+    assert "fake-model" not in response.text
     assert "test-secret-key" not in response.text
 
 
@@ -453,7 +454,7 @@ def test_provider_all_busy_gives_simple_error():
     provider = _mock_provider(handler)
     with _pytest.raises(LLMError) as excinfo:
         asyncio.run(provider.complete("sys", "user"))
-    assert "free AI models are busy" in excinfo.value.message
+    assert "AI is busy" in excinfo.value.message
     assert "wait 1 minute" in excinfo.value.message
 
 

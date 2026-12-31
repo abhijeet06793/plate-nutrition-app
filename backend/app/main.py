@@ -38,7 +38,7 @@ from .schemas import (
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 # Audio the phone browser can record. iPhone Safari records MP4/M4A,
-# Chrome records WebM. Extension -> content type sent to Groq.
+# Chrome records WebM. Extension -> content type sent to the voice service.
 ALLOWED_AUDIO_TYPES = {
     "webm": "audio/webm",
     "mp4": "audio/mp4",
@@ -253,12 +253,10 @@ def create_app(
 
     @app.get("/api/health", response_model=HealthResponse)
     async def health() -> HealthResponse:
-        # Provider/model names only. The API key is never returned.
+        # Only readiness is public. Provider/model/key stay private.
         return HealthResponse(
             configured=settings.is_configured
             or app.state.provider_override is not None,
-            provider=settings.provider or None,
-            model=settings.llm_model.strip() or None,
         )
 
     @app.post("/api/analyze-plate", response_model=SavedPlateResult)
@@ -326,7 +324,7 @@ def create_app(
 
     @app.post("/api/transcribe", response_model=TranscribeResponse)
     async def transcribe(audio: UploadFile = File(...)) -> TranscribeResponse:
-        """Speech to text: phone recording -> Groq Whisper -> text.
+        """Speech to text: phone recording -> voice service -> text.
 
         The frontend puts the text in the typing box; the user checks
         it before it goes to the LLM, so nothing is auto-submitted.

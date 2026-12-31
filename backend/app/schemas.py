@@ -138,8 +138,6 @@ class TodaySummary(BaseModel):
 class HealthResponse(BaseModel):
     ok: bool = True
     configured: bool
-    provider: Optional[str] = None
-    model: Optional[str] = None
 
 
 class ConsumptionRequest(BaseModel):

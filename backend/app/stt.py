@@ -1,12 +1,4 @@
-"""Speech-to-text through Groq Whisper.
-
-The phone records the user's voice and sends the audio here. We pass
-it to Groq's transcription endpoint (same API key and base URL as the
-vision model) and return plain text. The frontend puts that text in
-the typing box, so the user can check and edit it before the normal
-LLM flow runs. No transcript is ever invented: on any failure we
-raise a clear error.
-"""
+"""Speech is not set up yet. Please type instead."""
 
 from __future__ import annotations
 
@@ -48,16 +40,14 @@ async def transcribe_audio(
     content_type: str,
     _transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> str:
-    """Send audio to Groq Whisper and return the transcript text."""
+    """Speech is not set up yet. Please type instead."""
     if not settings.llm_api_key.strip():
         raise LLMNotConfigured(
-            "Speech is not set up yet. Please type instead, or add "
-            "the Groq API key in the server settings."
+            "Speech is not set up yet. Please type instead."
         )
     if not is_groq(settings):
         raise LLMNotConfigured(
-            "Speech works only with the Groq provider. Please type "
-            "instead, or set LLM_BASE_URL to Groq in the server settings."
+            "Speech is not set up yet. Please type instead."
         )
 
     url = f"{settings.base_url}/audio/transcriptions"

@@ -17,13 +17,18 @@
 <body>
   <main class="app">
     <header class="hero">
-      <div>
-        <p class="eyebrow">Eat well, in simple words</p>
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="hero-dot"></span> Eat well, in simple words</p>
         <h1>Plate Nutrition</h1>
-        <p>Scan your plate. Know your food. Make one better choice.</p>
-        <p id="model-status" class="model-status">Checking AI setup…</p>
+        <p class="hero-sub">Photo your plate. Know calories, protein and quantity in seconds.</p>
+        <div class="hero-chips">
+          <span id="hero-today" class="hero-chip hero-chip-today">Today: loading…</span>
+          <span class="hero-chip">Scan</span>
+          <span class="hero-chip">Speak</span>
+          <span class="hero-chip">Fridge meals</span>
+        </div>
       </div>
-      <div class="hero-mark" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="rgba(255,255,255,.14)" stroke="rgba(255,255,255,.85)" stroke-width="2.5"/><circle cx="32" cy="32" r="17" fill="none" stroke="rgba(163,230,53,.9)" stroke-width="2.5"/><path d="M32 15c2 6-2 8-5 10 5 1 8-1 9-5 3 3 8 2 10-1-5 0-9-2-14-4Z" fill="#a3e635"/><circle cx="26" cy="36" r="4" fill="#fbbf24"/><circle cx="38" cy="38" r="3.4" fill="#fb923c"/><circle cx="33" cy="28" r="2.6" fill="#f87171"/></svg></div>
+      <div class="hero-mark" aria-hidden="true"><svg viewBox="0 0 120 120" fill="none" aria-hidden="true"><circle cx="60" cy="60" r="54" fill="rgba(255,255,255,.10)"/><circle cx="60" cy="60" r="46" fill="#fffbeb"/><circle cx="60" cy="60" r="46" stroke="rgba(255,255,255,.9)" stroke-width="2"/><circle cx="60" cy="60" r="33" fill="none" stroke="#bbf7d0" stroke-width="2.5"/><path d="M60 27c3 9-3 12-8 15 7 1.5 12-1.5 13.5-7.5C70 39 77 37.5 80 33c-7.5 0-13.5-3-20-6Z" fill="#65a30d"/><ellipse cx="46" cy="66" rx="13" ry="10" fill="#fbbf24"/><ellipse cx="72" cy="70" rx="11" ry="9" fill="#fb923c"/><circle cx="60" cy="52" r="5" fill="#f87171"/><circle cx="42" cy="82" r="4" fill="#22c55e"/><circle cx="78" cy="84" r="3.4" fill="#16a34a"/><path d="M18 34c-3 8-3 16 0 24M102 34c3 8 3 16 0 24" stroke="rgba(163,230,53,.85)" stroke-width="3" stroke-linecap="round"/></svg></div>
     </header>
 
     <section id="view-scan" class="view active" aria-labelledby="scan-heading">

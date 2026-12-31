@@ -38,7 +38,7 @@ BACKOFF_SECONDS = [2.0, 5.0]  # waits before retry 2 and 3 of the main model
 MAX_ATTEMPT_TIMEOUT = 60.0  # keep total well inside the function timeout
 
 ALL_BUSY_MESSAGE = (
-    "The free AI models are busy right now. "
+    "The AI is busy right now. "
     "Please wait 1 minute and try again. Your photo was not saved."
 )
 

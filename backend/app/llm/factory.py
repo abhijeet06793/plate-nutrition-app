@@ -9,8 +9,7 @@ from .gemini import GeminiProvider
 from .openai_compatible import OpenAICompatibleProvider
 
 NOT_CONFIGURED_MESSAGE = (
-    "The AI model is not set up yet. Please add LLM_PROVIDER, LLM_MODEL "
-    "and LLM_API_KEY in the .env file, then restart the app."
+    "The AI is not set up yet. Please finish the server setup, then try again."
 )
 
 _PROVIDERS = {
