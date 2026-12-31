@@ -153,10 +153,10 @@ function consumedBadge(consumed) {
 function consumptionHtml(result) {
   if (!result.id) return '';
   const warning = Number(result.calories) > 500
-    ? `<p class="calorie-warning">⚠️ This is more than 500 calories (${formatNumber(result.calories)} calories). Eat slowly, or eat only some of it.</p>`
+    ? `<p class="calorie-warning">This is more than 500 calories (${formatNumber(result.calories)} calories). Eat slowly, or eat only some of it.</p>`
     : '';
   const chosen = result.consumed === true
-    ? '<p class="consumed-note">✅ Added to your dashboard.</p>'
+    ? '<p class="consumed-note">Added to your dashboard.</p>'
     : result.consumed === false
       ? '<p class="consumed-note">Not added to your dashboard.</p>'
       : '';
@@ -308,7 +308,7 @@ function historyItemHtml(item) {
   if (item.kind === 'fridge') {
     return `
       <article class="history-card">
-        <div class="history-top"><div><h3>🥦 Fridge meal ideas</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
+        <div class="history-top"><div><h3>Fridge meal ideas</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
         ${image}
         <p>${item.result.meals.map((meal) => escapeHtml(meal.name)).join(' · ')}</p>
         <details><summary>See meals and steps</summary>${fridgeResultHtml(item.result)}</details>
@@ -318,7 +318,7 @@ function historyItemHtml(item) {
   const result = item.result;
   return `
     <article class="history-card">
-      <div class="history-top"><div><h3>🍽️ ${escapeHtml(result.title)}</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
+      <div class="history-top"><div><h3>${escapeHtml(result.title)}</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
       ${image}
       <p><strong>${formatNumber(result.calories)} calories</strong> · ${formatNumber(result.protein)}g protein · Score ${formatNumber(result.score)}/100 ${consumedBadge(item.consumed)}</p>
       ${consumptionHtml({ ...result, id: item.id, consumed: item.consumed })}
