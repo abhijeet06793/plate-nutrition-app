@@ -40,7 +40,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, .photo-box:fo
 
 /* Hero / start banner */
 .hero {
-  position: relative; display: flex; justify-content: space-between; gap: 12px; align-items: center;
+  position: relative; display: block;
   padding: 18px 16px 16px; border-radius: 26px; color: #fff; overflow: hidden; isolation: isolate;
   background:
     radial-gradient(16rem 10rem at 92% -20%, rgba(163,230,53,.55), transparent 65%),
@@ -59,15 +59,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, .photo-box:fo
 .hero-sub { margin: 0; max-width: 24rem; color: #dcf7e5; font-size: .86rem; line-height: 1.38; }
 .eyebrow { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--lime); font-size: .66rem; font-weight: 860; letter-spacing: .15em; text-transform: uppercase; }
 .hero-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 4px rgba(163,230,53,.22); }
-.hero-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
-.hero-chip { padding: 4px 9px; border-radius: 999px; background: rgba(255,255,255,.13); border: 1px solid rgba(255,255,255,.20);
-  backdrop-filter: blur(8px); font-size: .7rem; font-weight: 700; color: #ecfdf5; white-space: nowrap; }
-.hero-chip-today { background: linear-gradient(135deg, rgba(163,230,53,.92), rgba(101,163,13,.92)); color: #102a12; border-color: transparent; font-weight: 820; }
-.hero-mark { flex: 0 0 auto; width: clamp(86px, 24vw, 118px); filter: drop-shadow(0 16px 20px rgba(0,0,0,.32)); animation: floaty 5s ease-in-out infinite; }
-.hero-mark svg { width: 100%; height: auto; display: block; }
+.hero-top { display: flex; align-items: center; gap: 12px; }
+.hero-logo { flex: 0 0 auto; width: clamp(72px, 20vw, 92px); filter: drop-shadow(0 14px 18px rgba(0,0,0,.32)); animation: floaty 5s ease-in-out infinite; }
+.hero-logo svg { width: 100%; height: auto; display: block; }
+.hero-ideas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 13px; }
+.hero-idea { display: flex; gap: 8px; align-items: flex-start; padding: 10px; border-radius: 16px;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.18); backdrop-filter: blur(8px); }
+.hero-idea-icon { flex: 0 0 auto; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 10px;
+  background: linear-gradient(145deg, rgba(163,230,53,.95), rgba(101,163,13,.95)); color: #102a12; }
+.hero-idea-icon svg { width: 19px; height: 19px; }
+.hero-idea strong { display: block; font-size: .84rem; line-height: 1.2; }
+.hero-idea small { display: block; margin-top: 2px; color: #dcf7e5; font-size: .72rem; line-height: 1.35; }
 @keyframes floaty { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-5px) rotate(1.5deg); } }
-@media (max-width: 380px) { .hero { padding: 15px 13px 13px; } .hero-mark { width: 76px; } .hero-chip { font-size: .66rem; padding: 3px 7px; } }
-@media (prefers-reduced-motion: reduce) { .hero-mark { animation: none; } }
+@media (max-width: 380px) { .hero { padding: 15px 13px 13px; } .hero-logo { width: 64px; } .hero-idea { padding: 8px; } .hero-idea small { font-size: .68rem; } }
+@media (prefers-reduced-motion: reduce) { .hero-logo { animation: none; } }
 
 /* Views + cards */
 .view { display: none; padding-top: 10px; }
@@ -300,7 +305,6 @@ summary { cursor: pointer; font-weight: 800; color: var(--green-900); font-size:
 }
 
 /* UX fixes: clear flow, shortcuts, dashboard, compact history */
-.hero-chip-button { min-height: 40px; cursor: pointer; font-family: inherit; }
 .photo-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 2px; }
 .photo-action-button { min-height: 40px; border: 1.5px solid rgba(21,128,61,.45); background: #f0fdf4; color: var(--green-900); border-radius: 999px; padding: 8px 16px; font-weight: 820; font-size: .88rem; }
 .result-flow { display: grid; gap: 9px; margin-top: 10px; }
@@ -338,4 +342,4 @@ label.photo-action-button { display: inline-flex; align-items: center; cursor: p
   box-shadow: 0 10px 30px rgba(0,0,0,.18); }
 .app-error button { margin-left: 8px; border: 0; border-radius: 999px;
   padding: 8px 14px; background: #14532d; color: #fff; font-weight: 820; }
-.hero::before, .hero::after, .hero-mark { pointer-events: none; }
+.hero::before, .hero::after, .hero-logo { pointer-events: none; }

@@ -881,7 +881,9 @@ def test_ux_ui_markers(client: TestClient):
     assert "Take photo" in html and "Choose photo" in html
     assert "Tap Speak, talk, tap Stop. Words will come in the box." in html
     assert "checked together" in html
-    assert 'data-shortcut="scan"' in html
+    assert "hero-today" not in html and "data-shortcut" not in html
+    assert "Scan your plate" in html and "Scan your fridge" in html
+    assert ">Scan Fridge</button>" in html
     # Today/goals moved out of History into Dashboard.
     history_section = html.split('id="view-history"')[1].split('id="view-dashboard"')[0]
     assert "today-calories" not in history_section

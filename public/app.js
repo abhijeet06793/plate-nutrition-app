@@ -4,7 +4,7 @@
   Plate Nutrition App - frontend (the part you see on the phone).
 
   This file only does 3 jobs:
-  1. Show the screens (Scan Plate / Fridge / History).
+  1. Show the screens (Scan Plate / Scan Fridge / History).
   2. Send the photo or words to the Python backend (/api/...).
   3. Show the answer that comes back.
 
@@ -601,7 +601,7 @@ function historyItemHtml(item) {
   if (item.kind === 'fridge') {
     return `
       <article class="history-card compact-card">
-        <div class="history-top"><div><h3>Fridge meal ideas</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
+        <div class="history-top"><div><h3>Scan Fridge meal ideas</h3><p class="small">${escapeHtml(when)}</p></div><button class="delete-button" data-delete="${escapeHtml(item.id)}" type="button">Delete</button></div>
         ${image}
         <p>${item.result.meals.map((meal) => escapeHtml(meal.name)).join(' · ')}</p>
         <details><summary>See meals and steps</summary>${fridgeResultHtml({ ...item.result, id: item.id }, 'history')}</details>
@@ -645,11 +645,9 @@ async function loadHistory() {
       const dashboard = dashboardResult.value;
       state.goals = dashboard.goals;
       renderDashboard(dashboard);
-      setHeroToday(dashboard.today.calories, dashboard.today.protein);
       $('#calorie-goal').value = dashboard.goals.calories;
       $('#protein-goal').value = dashboard.goals.protein;
     } else {
-      setHeroToday(null);
       $('#dashboard-empty').innerHTML =
         '<div class="empty-inline"><p>Dashboard could not load. You can still scan food.</p><button type="button" class="primary-button" data-reload-data>Try again</button></div>';
     }
@@ -950,18 +948,6 @@ function clearPlateScan() {
 }
 
 document.addEventListener('click', async (event) => {
-  const shortcut = event.target.closest('[data-shortcut]');
-  if (shortcut) {
-    if (shortcut.dataset.shortcut === 'fridge') switchView('fridge');
-    else {
-      switchView('scan');
-      if (shortcut.dataset.shortcut === 'speak') {
-        document.querySelector('[data-mic="plate-text"]')?.focus();
-        $('#plate-text').scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }
-    return;
-  }
   if (event.target.closest('[data-scan-another]') || event.target.closest('[data-scan-first]')) {
     clearPlateScan();
     return;
@@ -1086,31 +1072,6 @@ async function saveGoals() {
     loadHistory();
   } catch (error) {
     setStatus('#goal-status', error.message, true);
-  }
-}
-
-// Banner today chip: calories/protein eaten today. No model details shown.
-function setHeroToday(calories, protein = 0) {
-  const element = $('#hero-today');
-  if (!element) return;
-  if (calories === null || calories === undefined) {
-    element.textContent = 'Today: tap to retry';
-    return;
-  }
-  const cal = Math.round(calories || 0);
-  element.textContent = cal > 0
-    ? `Today: ${cal} cal \u00b7 ${Math.round(protein || 0)}g protein`
-    : 'Today: no meal counted yet';
-}
-
-async function loadHeroToday() {
-  // Never block the app on this chip: 8 second limit, then a
-  // tappable retry message instead of endless "loading".
-  try {
-    const today = await api(`/api/today?local_date=${localDateKey()}`, { timeoutMs: 8000 });
-    setHeroToday(today.calories, today.protein);
-  } catch {
-    setHeroToday(null);
   }
 }
 
@@ -1301,11 +1262,4 @@ $('#save-goals').addEventListener('click', saveGoals);
 document.addEventListener('click', (event) => {
   if (event.target.closest('[data-reload-data]')) loadHistory();
 });
-$('#hero-today')?.addEventListener('click', loadHeroToday);
-// Hard timer, independent of any fetch promise: the chip can never
-// stay on "loading" for more than 9 seconds.
-setTimeout(() => {
-  const chip = $('#hero-today');
-  if (chip && chip.textContent.includes('loading')) setHeroToday(null);
-}, 9000);
 safeSetup('history load', () => { loadHistory(); });
