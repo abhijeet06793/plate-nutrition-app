@@ -577,3 +577,92 @@ def test_retry_errors(client: TestClient):
     assert client.post(
         f"/api/history/{fridge['id']}/retry", data={}
     ).status_code == 422
+
+
+# ------------------------------------------------------- speech to text
+
+def test_transcribe_returns_text(tmp_path: Path):
+    seen = {}
+
+    async def fake_transcriber(data, filename, content_type):
+        seen.update(data=data, filename=filename, content_type=content_type)
+        return "2 roti, 1 bowl dal"
+
+    settings = Settings(
+        llm_provider="openai_compatible", llm_model="fake-model",
+        llm_api_key="test-secret-key", db_path=tmp_path / "test.db",
+    )
+    app = create_app(
+        settings=settings, provider=FakeProvider(),
+        transcriber=fake_transcriber,
+    )
+    with TestClient(app) as voice_client:
+        response = voice_client.post(
+            "/api/transcribe",
+            files={"audio": ("voice.m4a", b"fake-audio", "audio/mp4")},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"text": "2 roti, 1 bowl dal"}
+    assert seen["content_type"] == "audio/mp4"  # iPhone Safari format
+
+
+def test_transcribe_validation(client: TestClient):
+    bad = client.post(
+        "/api/transcribe",
+        files={"audio": ("voice.txt", b"hello", "text/plain")},
+    )
+    assert bad.status_code == 422
+    empty = client.post(
+        "/api/transcribe",
+        files={"audio": ("voice.webm", b"", "audio/webm")},
+    )
+    assert empty.status_code == 422
+
+
+def test_stt_groq_request_and_errors():
+    import asyncio
+
+    import httpx
+
+    from backend.app import stt
+    from backend.app.llm.base import LLMError, LLMNotConfigured
+
+    settings = Settings(
+        llm_provider="openai_compatible", llm_model="qwen/qwen3.8-27b",
+        llm_api_key="test-secret-key",
+        llm_base_url="https://api.groq.com/openai/v1",
+    )
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["body"] = request.content
+        return httpx.Response(200, json={"text": "ek katori dal"})
+
+    text = asyncio.run(stt.transcribe_audio(
+        settings, b"audio-bytes", "voice.webm", "audio/webm",
+        _transport=httpx.MockTransport(handler),
+    ))
+    assert text == "ek katori dal"
+    assert captured["url"].endswith("/audio/transcriptions")
+    assert b"whisper-large-v3-turbo" in captured["body"]
+    assert b"language" not in captured["body"]  # auto-detect Hindi/Hinglish
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"error": "busy"})
+
+    with pytest.raises(LLMError):
+        asyncio.run(stt.transcribe_audio(
+            settings, b"audio-bytes", "voice.webm", "audio/webm",
+            _transport=httpx.MockTransport(busy),
+        ))
+
+    not_groq = Settings(
+        llm_provider="openai_compatible", llm_model="some-model",
+        llm_api_key="test-secret-key",
+        llm_base_url="https://openrouter.ai/api/v1",
+    )
+    with pytest.raises(LLMNotConfigured):
+        asyncio.run(stt.transcribe_audio(
+            not_groq, b"audio-bytes", "voice.webm", "audio/webm",
+        ))

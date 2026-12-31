@@ -109,6 +109,14 @@ photo models were busy and returned 503 errors on live tests on
 succeeded. Free models have request limits, so a busy day can still
 return a rate-limit error.
 `LLM_API_KEY` stays on the server only — it is never sent to the browser.
+
+Speech input: every typing box (plate meal, fridge ingredients, and
+the Correct-it box) has a Speak button. The phone records the voice,
+the backend sends it to Groq Whisper (`STT_MODEL`, default
+`whisper-large-v3-turbo`, same Groq key) through
+`POST /api/transcribe`, and the words land in the typing box for the
+user to check before submitting. Language is auto-detected, so
+English, Hindi and Hinglish speech all work.
 For a local server with no key check, put any value, for example `local`.
 
 ## API

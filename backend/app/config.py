@@ -55,6 +55,9 @@ class Settings:
     ai_rate_limit_per_hour: int = 30
     db_path: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "plate.db")
     max_image_bytes: int = 8 * 1024 * 1024  # 8 MB
+    # Speech-to-text model on Groq (env STT_MODEL can change it).
+    stt_model: str = "whisper-large-v3-turbo"
+    max_audio_bytes: int = 10 * 1024 * 1024  # 10 MB
     llm_timeout_seconds: float = 120.0
 
     @property
@@ -96,5 +99,6 @@ def load_settings() -> Settings:
         llm_api_key=os.getenv("LLM_API_KEY", ""),
         llm_base_url=os.getenv("LLM_BASE_URL", ""),
         database_url=os.getenv("DATABASE_URL", ""),
+        stt_model=os.getenv("STT_MODEL", "").strip() or "whisper-large-v3-turbo",
         db_path=Path(db_path) if db_path else default_db_path(),
     )

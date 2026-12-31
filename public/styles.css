@@ -236,3 +236,13 @@ summary { cursor: pointer; font-weight: 800; color: var(--green-900); font-size:
 .correction-box { margin-top: 6px; }
 .correction-submit { margin-top: 10px; }
 .retry-status { min-height: 0; }
+
+/* Voice input */
+.mic-row { display: flex; align-items: center; gap: 10px; margin-top: 9px; }
+.mic-button { display: inline-flex; align-items: center; gap: 7px; border: 1px solid rgba(21,128,61,.35); background: linear-gradient(135deg, #f0fdf4, #fef9c3); color: var(--green-900); border-radius: 999px; padding: 8px 15px; font-weight: 820; font-size: .9rem; box-shadow: 0 6px 16px rgba(21,128,61,.16); }
+.mic-button svg { width: 18px; height: 18px; }
+.mic-button:active { transform: scale(.97); }
+.mic-button.recording { background: linear-gradient(135deg, #dc2626, #f97316); color: #fff; border-color: transparent; animation: mic-pulse 1.1s ease-in-out infinite; }
+@keyframes mic-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(220,38,38,.45); } 50% { box-shadow: 0 0 0 9px rgba(220,38,38,0); } }
+@media (prefers-reduced-motion: reduce) { .mic-button.recording { animation: none; } }
+.mic-hint { color: var(--muted); font-size: .82rem; }

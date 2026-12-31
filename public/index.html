@@ -29,7 +29,7 @@
     <section id="view-scan" class="view active" aria-labelledby="scan-heading">
       <div class="card">
         <h2 id="scan-heading">Scan your plate</h2>
-        <p class="muted">Take a photo, choose a photo, or write what you ate.</p>
+        <p class="muted">Take a photo, choose a photo, write, or speak what you ate.</p>
 
         <label class="photo-box" for="plate-photo">
           <input id="plate-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
@@ -40,6 +40,7 @@
 
         <label class="field-label" for="plate-text">Or write your meal</label>
         <textarea id="plate-text" rows="3" placeholder="Example: 2 roti, dal, sabzi and salad"></textarea>
+        <div class="mic-row"><button type="button" class="mic-button" data-mic="plate-text" data-mic-status="#scan-status" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap, speak your food, tap Stop. Words will come in the box.</span></div>
 
         <button id="analyze-plate" class="primary-button" type="button">Check my plate</button>
         <p id="scan-status" class="status" role="status" aria-live="polite"></p>
@@ -51,7 +52,7 @@
     <section id="view-fridge" class="view" aria-labelledby="fridge-heading">
       <div class="card">
         <h2 id="fridge-heading">What can I cook?</h2>
-        <p class="muted">Add a fridge photo, tap ingredients, or write them.</p>
+        <p class="muted">Add a fridge photo, tap ingredients, write, or speak them.</p>
 
         <label class="photo-box" for="fridge-photo">
           <input id="fridge-photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment">
@@ -65,6 +66,7 @@
 
         <label class="field-label" for="fridge-text">Or write ingredients</label>
         <textarea id="fridge-text" rows="3" placeholder="Example: eggs, spinach, paneer, tomato"></textarea>
+        <div class="mic-row"><button type="button" class="mic-button" data-mic="fridge-text" data-mic-status="#fridge-status" aria-label="Speak instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Tap, speak your food, tap Stop. Words will come in the box.</span></div>
 
         <button id="get-fridge-meals" class="primary-button" type="button">Give me 3 healthy meals</button>
         <p id="fridge-status" class="status" role="status" aria-live="polite"></p>

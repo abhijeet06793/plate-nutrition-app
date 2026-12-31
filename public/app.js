@@ -223,8 +223,9 @@ function retryHtml(result, context) {
         <button type="button" class="retry-button correct" data-correct-toggle="${escapeHtml(key)}">Correct it</button>
       </div>
       <div class="correction-box" id="correction-${escapeHtml(key)}" hidden>
-        <label class="field-label" for="correction-text-${escapeHtml(key)}">Type the correct food</label>
+        <label class="field-label" for="correction-text-${escapeHtml(key)}">Type or speak the correct food</label>
         <textarea id="correction-text-${escapeHtml(key)}" rows="2" placeholder="Example: 2 roti, 1 bowl dal, no rice"></textarea>
+        <div class="mic-row"><button type="button" class="mic-button" data-mic="correction-text-${escapeHtml(key)}" aria-label="Speak the correction instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7" stroke-linecap="round"/></svg><span>Speak</span></button><span class="mic-hint">Or speak the correct food.</span></div>
         <button type="button" class="primary-button correction-submit" data-correct-submit="${escapeHtml(result.id)}" data-context="${escapeHtml(context)}" data-key="${escapeHtml(key)}">Scan again with correction</button>
       </div>
       <p class="status retry-status" role="status" aria-live="polite"></p>
@@ -484,9 +485,103 @@ async function retryScan(scanId, correction, button) {
   }
 }
 
+
+// ---------------------------------------------------------- voice input
+// Tap Speak, talk, tap Stop. The recording goes to the Python
+// backend, Groq Whisper turns it into text, and the text lands in
+// the typing box. The user checks it before submitting, so speech
+// is never sent to the AI without the user seeing it first.
+let activeRecording = null;
+
+function micStatus(button, message, isError = false) {
+  const box = button.closest('.retry-box');
+  const element = button.dataset.micStatus
+    ? $(button.dataset.micStatus)
+    : box?.querySelector('.retry-status');
+  if (element) {
+    element.textContent = message;
+    element.classList.toggle('error', isError);
+  }
+}
+
+function recordingMimeType() {
+  // iPhone Safari records MP4; Chrome records WebM. Groq takes both.
+  const choices = [
+    'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm',
+    'audio/ogg;codecs=opus', 'audio/ogg',
+  ];
+  return choices.find((type) => window.MediaRecorder?.isTypeSupported?.(type)) || '';
+}
+
+async function toggleRecording(button) {
+  if (activeRecording) {
+    if (activeRecording.button === button) activeRecording.recorder.stop();
+    return; // one recording at a time
+  }
+  const target = document.getElementById(button.dataset.mic);
+  if (!target) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    micStatus(button, 'Voice is not supported in this browser. Please type instead.', true);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    micStatus(button, 'Microphone permission is off. Please allow the microphone, or type instead.', true);
+    return;
+  }
+  const mimeType = recordingMimeType();
+  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  const chunks = [];
+  recorder.addEventListener('dataavailable', (event) => {
+    if (event.data.size) chunks.push(event.data);
+  });
+  recorder.addEventListener('stop', async () => {
+    stream.getTracks().forEach((track) => track.stop());
+    activeRecording = null;
+    button.classList.remove('recording');
+    button.querySelector('span').textContent = 'Speak';
+    const type = recorder.mimeType || mimeType || 'audio/webm';
+    const extension = type.includes('mp4') ? 'm4a'
+      : type.includes('ogg') ? 'ogg' : 'webm';
+    const blob = new Blob(chunks, { type });
+    if (!blob.size) {
+      micStatus(button, 'We could not hear any words. Please try again, or type instead.', true);
+      return;
+    }
+    button.disabled = true;
+    micStatus(button, 'Turning your voice into words…');
+    try {
+      const form = new FormData();
+      form.append('audio', new File([blob], `voice.${extension}`, { type }));
+      const result = await api('/api/transcribe', { method: 'POST', body: form });
+      const heard = (result.text || '').trim();
+      if (!heard) throw new Error('We could not hear any words. Please try again, or type instead.');
+      target.value = target.value.trim() ? `${target.value.trim()} ${heard}` : heard;
+      target.focus();
+      micStatus(button, 'Done. Check the words, then continue.');
+    } catch (error) {
+      micStatus(button, error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  activeRecording = { recorder, button };
+  recorder.start();
+  button.classList.add('recording');
+  button.querySelector('span').textContent = 'Stop';
+  micStatus(button, 'Listening… speak now, then tap Stop.');
+}
+
 // One click handler for consumed choice, Retry, and Correct it buttons,
 // in the scan result and in History.
 document.addEventListener('click', async (event) => {
+  const micButton = event.target.closest('[data-mic]');
+  if (micButton) {
+    toggleRecording(micButton);
+    return;
+  }
   const toggle = event.target.closest('[data-correct-toggle]');
   if (toggle) {
     const box = document.getElementById(`correction-${toggle.dataset.correctToggle}`);

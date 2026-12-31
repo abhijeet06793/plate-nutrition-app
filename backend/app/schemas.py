@@ -146,6 +146,10 @@ class ConsumptionRequest(BaseModel):
     consumed: bool
 
 
+class TranscribeResponse(BaseModel):
+    text: str
+
+
 class DayTotals(BaseModel):
     localDate: str
     calories: float

@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, services
+from . import db, services, stt
 from .config import PROJECT_ROOT, Settings, load_settings
 from .llm import ImageInput, LLMError, LLMNotConfigured, LLMProvider, get_provider
 from .schemas import (
@@ -31,15 +31,30 @@ from .schemas import (
     SavedFridgeResult,
     SavedPlateResult,
     TodaySummary,
+    TranscribeResponse,
 )
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
+# Audio the phone browser can record. iPhone Safari records MP4/M4A,
+# Chrome records WebM. Extension -> content type sent to Groq.
+ALLOWED_AUDIO_TYPES = {
+    "webm": "audio/webm",
+    "mp4": "audio/mp4",
+    "m4a": "audio/mp4",
+    "wav": "audio/wav",
+    "mp3": "audio/mpeg",
+    "mpeg": "audio/mpeg",
+    "mpga": "audio/mpeg",
+    "ogg": "audio/ogg",
+    "flac": "audio/flac",
+}
 PUBLIC_DIR = PROJECT_ROOT / "public"
 
 
 def create_app(
     settings: Optional[Settings] = None,
     provider: Optional[LLMProvider] = None,
+    transcriber=None,
 ) -> FastAPI:
     """Build the app. Tests pass their own settings/provider here."""
     settings = settings or load_settings()
@@ -50,6 +65,7 @@ def create_app(
     app = FastAPI(title="Plate Nutrition App", version="1.0.0")
     app.state.settings = settings
     app.state.provider_override = provider
+    app.state.transcriber_override = transcriber
 
     # Same-origin in normal use; CORS open so a future native app can call it.
     app.add_middleware(
@@ -64,7 +80,7 @@ def create_app(
     # one internet address. Kept in memory, so it is per running copy:
     # exact on Cloud Run (1 instance), a soft guard on Vercel.
     ai_call_times: dict[str, deque] = defaultdict(deque)
-    AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals"}
+    AI_PATHS = {"/api/analyze-plate", "/api/fridge-meals", "/api/transcribe"}
     # Retry also calls the AI: /api/history/{id}/retry
     def is_ai_path(path: str) -> bool:
         return path in AI_PATHS or (
@@ -204,6 +220,43 @@ def create_app(
             createdAt=created_at,
             consumed=None,  # user chooses after seeing the result
         )
+
+
+    @app.post("/api/transcribe", response_model=TranscribeResponse)
+    async def transcribe(audio: UploadFile = File(...)) -> TranscribeResponse:
+        """Speech to text: phone recording -> Groq Whisper -> text.
+
+        The frontend puts the text in the typing box; the user checks
+        it before it goes to the LLM, so nothing is auto-submitted.
+        """
+        filename = (audio.filename or "voice.webm").strip()
+        extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        content_type = ALLOWED_AUDIO_TYPES.get(extension)
+        if content_type is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Please record your voice in the app, or type instead.",
+            )
+        data = await audio.read()
+        if not data:
+            raise HTTPException(
+                status_code=422,
+                detail="We could not hear any words. Please try again, or type instead.",
+            )
+        if len(data) > settings.max_audio_bytes:
+            raise HTTPException(
+                status_code=422,
+                detail="This recording is too long. Please speak for a shorter time.",
+            )
+        if app.state.transcriber_override is not None:
+            text = await app.state.transcriber_override(
+                data, filename, content_type
+            )
+        else:
+            text = await stt.transcribe_audio(
+                settings, data, filename, content_type
+            )
+        return TranscribeResponse(text=text)
 
     @app.post("/api/fridge-meals", response_model=SavedFridgeResult)
     async def fridge_meals(
